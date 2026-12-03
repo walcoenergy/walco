@@ -21,7 +21,7 @@ export function Footer() {
           <div className="md:col-span-5">
             <a href="#inicio" aria-label={`${COMPANY_CONFIG.commercialIdentity} — Voltar ao topo`}>
               <img
-                src="/brand/walco-logo-dark.png"
+                src="./brand/walco-logo-dark.png"
                 alt={COMPANY_CONFIG.commercialIdentity}
                 className="h-11 w-auto object-contain"
               />

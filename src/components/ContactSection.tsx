@@ -94,7 +94,7 @@ export function ContactSection({ selectedService }: ContactSectionProps) {
               {/* Institutional identity card */}
               <div className="mt-8 rounded-2xl border border-slate-200 bg-walco-surface p-6">
                 <img
-                  src="/brand/walco-logo-light.png"
+                  src="./brand/walco-logo-light.png"
                   alt={COMPANY_CONFIG.brandName}
                   className="h-9 w-auto object-contain"
                 />

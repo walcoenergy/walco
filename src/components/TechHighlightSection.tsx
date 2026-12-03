@@ -18,7 +18,7 @@ export function TechHighlightSection({ onSelectService }: TechHighlightSectionPr
           <div className="lg:col-span-6">
             <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-walco-navy-950 shadow-xl shadow-walco-navy-900/10">
               <img
-                src="/images/bess-solar.jpg"
+                src="./images/bess-solar.jpg"
                 alt="Sistema de armazenamento de energia com baterias BESS integrado à usina solar fotovoltaica"
                 className="aspect-video w-full object-cover"
               />
@@ -132,7 +132,7 @@ export function TechHighlightSection({ onSelectService }: TechHighlightSectionPr
           <div className="order-1 lg:order-2 lg:col-span-6">
             <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-walco-navy-950 shadow-xl shadow-walco-navy-900/10">
               <img
-                src="/images/engenharia-infra.jpg"
+                src="./images/engenharia-infra.jpg"
                 alt="Sala elétrica moderna com painéis industriais e acabamento técnico de alta precisão"
                 className="aspect-video w-full object-cover"
               />

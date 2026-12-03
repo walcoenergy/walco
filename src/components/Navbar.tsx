@@ -76,7 +76,7 @@ export function Navbar() {
           aria-label={`${COMPANY_CONFIG.commercialIdentity} — Início`}
         >
           <img
-            src="/brand/walco-logo-light.png"
+            src="./brand/walco-logo-light.png"
             alt={COMPANY_CONFIG.commercialIdentity}
             className="h-10 w-auto object-contain transition-transform duration-200 group-hover:scale-[1.01] sm:h-11"
           />
