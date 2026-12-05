@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   CalendarClock,
   CheckCircle2,
+  Loader2,
+  MailCheck,
   MessageSquare,
   Send,
   X,
@@ -15,10 +17,13 @@ import {
   SCHEDULE_PERIODS,
   type QuickAttendanceMode,
 } from '../data/quickServices';
+import { submitServiceRequest } from '../services/leadDispatcher';
+import type { LeadDispatchResult, RequestOrigin } from '../types/serviceRequest';
 
 interface QuickServiceModalProps {
   isOpen: boolean;
   initialMode: QuickAttendanceMode;
+  origin?: RequestOrigin;
   onClose: () => void;
 }
 
@@ -36,10 +41,12 @@ interface ModalFormState {
 export function QuickServiceModal({
   isOpen,
   initialMode,
+  origin = 'site',
   onClose,
 }: QuickServiceModalProps) {
   const [mode, setMode] = useState<QuickAttendanceMode>(initialMode);
-  const [submitted, setSubmitted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [result, setResult] = useState<LeadDispatchResult | null>(null);
   const [form, setForm] = useState<ModalFormState>({
     name: '',
     phone: '',
@@ -54,7 +61,7 @@ export function QuickServiceModal({
   useEffect(() => {
     if (isOpen) {
       setMode(initialMode);
-      setSubmitted(false);
+      setResult(null);
     }
   }, [isOpen, initialMode]);
 
@@ -80,42 +87,30 @@ export function QuickServiceModal({
   if (!isOpen) return null;
 
   const isEmergency = mode === 'emergencial';
-  const { whatsappDigits } = COMPANY_CONFIG.contact;
 
-  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    setSubmitted(true);
-  };
-
-  const buildWhatsappUrl = () => {
-    if (!whatsappDigits) return '';
-    const header = isEmergency
-      ? `*[ATENDIMENTO EMERGENCIAL IMEDIATO — ${COMPANY_CONFIG.brandName.toUpperCase()}]*`
-      : `*[AGENDAMENTO DE SERVIÇO AVULSO — ${COMPANY_CONFIG.brandName.toUpperCase()}]*`;
-
-    const details = isEmergency
-      ? [
-          header,
-          `Nome: ${form.name}`,
-          `Telefone: ${form.phone}`,
-          `Local / Bairro: ${form.locationRef}`,
-          `Ocorrência: ${form.emergencyItem}`,
-          form.notes ? `Detalhes: ${form.notes}` : '',
-        ]
-      : [
-          header,
-          `Nome: ${form.name}`,
-          `Telefone: ${form.phone}`,
-          `Local / Bairro: ${form.locationRef}`,
-          `Serviço: ${form.scheduledItem}`,
-          form.preferredDate ? `Data preferencial: ${form.preferredDate}` : '',
-          `Período: ${form.preferredPeriod}`,
-          form.notes ? `Observações: ${form.notes}` : '',
-        ];
-
-    return `https://wa.me/${whatsappDigits}?text=${encodeURIComponent(
-      details.filter(Boolean).join('\n')
-    )}`;
+    setSubmitting(true);
+    try {
+      const dispatchResult = await submitServiceRequest({
+        origin,
+        flowType: isEmergency ? 'emergencial' : 'agendado',
+        customer: {
+          name: form.name.trim(),
+          phone: form.phone.trim(),
+          locationRef: form.locationRef.trim(),
+        },
+        details: {
+          serviceTitle: isEmergency ? form.emergencyItem : form.scheduledItem,
+          preferredDate: isEmergency ? undefined : form.preferredDate,
+          preferredPeriod: isEmergency ? undefined : form.preferredPeriod,
+          notes: form.notes.trim(),
+        },
+      });
+      setResult(dispatchResult);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -169,7 +164,7 @@ export function QuickServiceModal({
           </div>
 
           {/* Mode selector tabs */}
-          {!submitted && (
+          {!result && (
             <div className="mt-5">
               <p className="mb-2 text-xs font-semibold tracking-wide text-walco-graphite-600 uppercase">
                 Defina o tipo de atendimento:
@@ -238,8 +233,8 @@ export function QuickServiceModal({
             </div>
           )}
 
-          {submitted ? (
-            <div className="py-7 text-center">
+          {result ? (
+            <div className="py-6 text-center">
               <div
                 className={`mx-auto flex h-14 w-14 items-center justify-center rounded-full ${
                   isEmergency
@@ -250,15 +245,20 @@ export function QuickServiceModal({
                 <CheckCircle2 className="h-8 w-8" />
               </div>
 
-              <span
-                className={`mt-4 inline-block rounded-full px-3 py-1 text-[11px] font-bold tracking-wider uppercase ${
-                  isEmergency
-                    ? 'bg-amber-500/15 text-amber-700'
-                    : 'bg-walco-green-500/15 text-walco-green-700'
-                }`}
-              >
-                {isEmergency ? 'Chamado Emergencial Imediato' : 'Agendamento de Serviço Avulso'}
-              </span>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <span
+                  className={`inline-block rounded-full px-3 py-1 text-[11px] font-bold tracking-wider uppercase ${
+                    isEmergency
+                      ? 'bg-amber-500/15 text-amber-700'
+                      : 'bg-walco-green-500/15 text-walco-green-700'
+                  }`}
+                >
+                  {isEmergency ? 'Chamado Emergencial Imediato' : 'Agendamento de Serviço Avulso'}
+                </span>
+                <span className="inline-block rounded-full border border-slate-200 bg-walco-surface px-3 py-1 text-[11px] font-bold tracking-wider text-walco-navy-900">
+                  {result.payload.protocol}
+                </span>
+              </div>
 
               <h3 className="mt-3 text-xl font-bold text-walco-navy-900">
                 Solicitação preparada com sucesso
@@ -268,22 +268,37 @@ export function QuickServiceModal({
                 {isEmergency ? (
                   <>
                     Recebemos os dados de urgência para{' '}
-                    <strong className="text-walco-navy-900">{form.emergencyItem}</strong> em{' '}
-                    <strong className="text-walco-navy-900">{form.locationRef}</strong>.
+                    <strong className="text-walco-navy-900">
+                      {result.payload.details.serviceTitle}
+                    </strong>{' '}
+                    em{' '}
+                    <strong className="text-walco-navy-900">
+                      {result.payload.customer.locationRef}
+                    </strong>
+                    .
                   </>
                 ) : (
                   <>
                     Seu pedido de agendamento para{' '}
-                    <strong className="text-walco-navy-900">{form.scheduledItem}</strong> foi
-                    registrado.
+                    <strong className="text-walco-navy-900">
+                      {result.payload.details.serviceTitle}
+                    </strong>{' '}
+                    foi registrado.
                   </>
                 )}
               </p>
 
+              {result.emailDispatched && (
+                <p className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-walco-green-700">
+                  <MailCheck className="h-4 w-4" />
+                  <span>Notificação enviada automaticamente por e-mail.</span>
+                </p>
+              )}
+
               <div className="mt-6 flex flex-col items-center justify-center gap-3 sm:flex-row">
-                {whatsappDigits && (
+                {result.whatsappUrl && (
                   <a
-                    href={buildWhatsappUrl()}
+                    href={result.whatsappUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className={`inline-flex items-center gap-2 rounded-lg px-5 py-3 text-sm font-bold text-walco-navy-950 transition-colors ${
@@ -494,16 +509,30 @@ export function QuickServiceModal({
 
               <button
                 type="submit"
-                className={`inline-flex w-full items-center justify-center gap-2 rounded-lg px-6 py-3.5 text-sm font-bold shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-offset-2 ${
+                disabled={submitting}
+                className={`inline-flex w-full items-center justify-center gap-2 rounded-lg px-6 py-3.5 text-sm font-bold shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-offset-2 disabled:opacity-70 ${
                   isEmergency
                     ? 'bg-amber-400 text-walco-navy-950 hover:bg-amber-300 focus:ring-amber-400'
                     : 'bg-walco-navy-900 text-white hover:bg-walco-navy-800 focus:ring-walco-green-500'
                 }`}
               >
-                <span>
-                  {isEmergency ? 'Solicitar Atendimento Imediato' : 'Confirmar Agendamento'}
-                </span>
-                <Send className={`h-4 w-4 ${isEmergency ? 'text-walco-navy-950' : 'text-walco-green-400'}`} />
+                {submitting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Processando...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>
+                      {isEmergency ? 'Solicitar Atendimento Imediato' : 'Confirmar Agendamento'}
+                    </span>
+                    <Send
+                      className={`h-4 w-4 ${
+                        isEmergency ? 'text-walco-navy-950' : 'text-walco-green-400'
+                      }`}
+                    />
+                  </>
+                )}
               </button>
             </form>
           )}

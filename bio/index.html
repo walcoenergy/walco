@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Walco — Atendimento Rápido & Orçamentos | Soluções em Energia</title>
+    <meta
+      name="description"
+      content="Atendimento elétrico rápido, emergências imediatas, serviços avulsos agendados e orçamentos de projetos, laudos e energia solar & BESS."
+    />
+    <link rel="canonical" href="https://www.walco.com.br/bio" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://www.walco.com.br/bio" />
+    <meta property="og:title" content="Walco — Serviços de Energia Elétrica | Atendimento Rápido" />
+    <meta
+      property="og:description"
+      content="Solicite atendimento emergencial imediato, agende serviços elétricos avulsos ou peça orçamento de projetos, laudos e energia solar & BESS."
+    />
+    <meta name="theme-color" content="#03152E" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script>
+      (function () {
+        try {
+          var params = new URLSearchParams(window.location.search);
+          if (params.get('force') === 'bio') return;
+          var ua = navigator.userAgent || '';
+          var isMobileUA =
+            /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua);
+          var isSmallScreen = window.innerWidth < 1024;
+          if (!isMobileUA && !isSmallScreen) {
+            window.location.replace('/');
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Montserrat:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-[#03152E] text-white antialiased selection:bg-[#6EC414]/25 selection:text-white">
+    <div id="root"></div>
+    <script type="module" src="/src/bio.tsx"></script>
+  </body>
+</html>

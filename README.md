@@ -1,28 +1,20 @@
-# Walco Engenharia — Site Institucional (`siteWalco`)
+# Walco — Serviços de Energia Elétrica (`siteWalco`)
 
-Site institucional oficial da **Walco Engenharia** (**Walco Serviços de Energia Elétrica** — *"Soluções em Energia"*), desenvolvido em **React + TypeScript + Vite + Tailwind CSS**, seguindo rigorosamente as diretrizes oficiais do pacote `Pacote_Migracao_Walco_Aprovados`.
+Site institucional oficial (`https://www.walco.com.br/`) e página mobile-first **Link da Bio** (`https://www.walco.com.br/bio`) da **Walco Serviços de Energia Elétrica** (*"Soluções em Energia"*), desenvolvidos em **React + TypeScript + Vite + Tailwind CSS**.
 
-## Estrutura do Projeto
+## Páginas e Entradas (Multi-Page Build)
 
-- `public/brand/` — Versões transparentes da logo oficial Walco (`walco-logo-light.png` e `walco-logo-dark.png`)
-- `public/images/` — Fotografias industriais 16:9 de catálogo (`hero-engenharia.jpg`, `bess-solar.jpg`, `engenharia-infra.jpg`)
-- `src/config/company.ts` — Ponto único para configuração dos dados oficiais de contato (WhatsApp, telefone, e-mail, localização, CNPJ/CREA e redes sociais)
-- `src/data/services.ts` — Catálogo das 8 áreas oficiais de atuação (sem nobreaks)
-- `src/components/` — Seções modulares do site (`Navbar`, `Hero`, `PillarsBar`, `ServicesSection`, `TechHighlightSection`, `MethodologySection`, `ContactSection`, `Footer`)
-- `docs/DIRETRIZES_MARCA_WALCO.md` e `.agent/rules/walco-brand.md` — Governança permanente da marca no workspace
+- `/` (`index.html` → `src/main.tsx`) — Site institucional completo (Hero com painel de triagem em vidro, 3 Pilares, 4 Serviços principais, Destaques Solar & BESS / Padrão Industrial, Metodologia, Contato e Rodapé).
+- `/bio` (`bio/index.html` → `src/bio.tsx`) — **Link da Bio** otimizado para dispositivos móveis (Instagram, WhatsApp, QR Code) com abertura direta dos 3 formulários em pop-up (*Emergencial Imediato*, *Serviço Avulso Agendado* e *Orçamento de Projetos & Soluções*).
+  - **Comportamento em PC/Desktop**: acessos a `/bio` vindos de computadores redirecionam automaticamente para `/` (use `/bio?force=bio` para inspecionar a Bio em um PC).
 
-## Como Atualizar os Dados de Contato Reais
+## Configuração de Contatos e Disparo Simultâneo (WhatsApp + E-mail)
 
-Edite `src/config/company.ts` e preencha apenas os campos oficiais confirmados (telefone, WhatsApp, e-mail, cidade/estado, registro e redes sociais). Campos em branco são omitidos automaticamente da interface.
+Edite `src/config/company.ts` para preencher:
+- `contact.whatsappDigits`, `contact.phoneDisplay`, `contact.email`, `contact.location`
+- `integrations.notificationEmail` (disparo automático de e-mail em segundo plano)
+- `integrations.erpWebhookUrl` (integração futura com o Mini ERP / SaaS descrito em `docs/ARQUITETURA_MINI_ERP_WALCO.md`)
 
-## Desenvolvimento Local e Publicação
+## Publicação
 
-> **Nota sobre Google Drive (`H:\`)**: Unidades virtuais em nuvem podem gerar erros `EBADF`/`EPERM` durante `npm install`. Para desenvolver localmente, recomenda-se copiar a pasta para um diretório NTFS local (ex.: `C:\projetos\siteWalco`) e executar:
-
-```bash
-npm install
-npm run dev     # servidor local de desenvolvimento
-npm run build   # gera o pacote estático pronto para publicação em dist/
-```
-
-A pasta `dist/` gerada já contém o site estático completo e pode ser publicada diretamente em Vercel, Netlify, Cloudflare Pages ou hospedagem tradicional.
+O repositório conta com deploy automático configurado para **GitHub Pages** em `.github/workflows/deploy.yml` com domínio personalizado `www.walco.com.br` (`public/CNAME`).

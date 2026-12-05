@@ -22,7 +22,7 @@ export function Hero({ onOpenQuickModal }: HeroProps) {
       {/* Background photorealistic 16:9 engineering image */}
       <div className="absolute inset-0">
         <img
-          src="./images/hero-engenharia.jpg"
+          src="/images/hero-engenharia.jpg"
           alt="Infraestrutura elétrica moderna e usina de energia solar fotovoltaica"
           className="h-full w-full object-cover object-center opacity-72"
         />
