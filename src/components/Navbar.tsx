@@ -14,9 +14,8 @@ const NAV_LINKS: NavLinkItem[] = [
   { href: '#solucoes', id: 'solucoes', label: 'Soluções' },
   { href: '#tecnologia', id: 'tecnologia', label: 'Solar & BESS' },
   { href: '#metodologia', id: 'metodologia', label: 'Metodologia' },
+  { href: '#sobre', id: 'sobre', label: 'Sobre' },
   { href: '#contato', id: 'contato', label: 'Contato' },
-  // Mantido por último e oculto temporariamente para configuração futura
-  { href: '#sobre', id: 'sobre', label: 'Sobre', hidden: true },
 ];
 
 const VISIBLE_NAV_LINKS = NAV_LINKS.filter((item) => !item.hidden);
@@ -83,7 +82,7 @@ export function Navbar() {
         </a>
 
         {/* Desktop navigation */}
-        <nav className="hidden items-center gap-8 md:flex" aria-label="Navegação principal">
+        <nav className="hidden items-center gap-5 md:flex lg:gap-7" aria-label="Navegação principal">
           {VISIBLE_NAV_LINKS.map((item) => {
             const isActive = activeSection === item.id;
             return (

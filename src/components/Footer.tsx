@@ -1,8 +1,12 @@
+import { Clock, ExternalLink, Mail, MapPin, Phone } from 'lucide-react';
 import { COMPANY_CONFIG } from '../config/company';
 import { WALCO_SERVICES } from '../data/services';
 
 export function Footer() {
   const year = new Date().getFullYear();
+  const { phoneDisplay, whatsappDigits, email, location, businessHours } = COMPANY_CONFIG.contact;
+  const { googleBusinessUrl, instagramUrl, linkedinUrl } = COMPANY_CONFIG.social;
+  const hasSocialLinks = Boolean(googleBusinessUrl || instagramUrl || linkedinUrl);
 
   return (
     <footer className="relative overflow-hidden bg-walco-navy-950 text-slate-300">
@@ -18,7 +22,7 @@ export function Footer() {
       <div className="relative mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 lg:py-11">
         <div className="grid grid-cols-1 gap-10 md:grid-cols-12">
           {/* Brand column */}
-          <div className="md:col-span-5">
+          <div className="md:col-span-4">
             <a href="#inicio" aria-label={`${COMPANY_CONFIG.commercialIdentity} — Voltar ao topo`}>
               <img
                 src="/brand/walco-logo-dark.png"
@@ -33,10 +37,48 @@ export function Footer() {
               Projetos elétricos, execução de instalações e serviços elétricos, laudos técnicos,
               energia solar fotovoltaica e sistemas de armazenamento com baterias (BESS).
             </p>
+
+            {hasSocialLinks && (
+              <div className="mt-5 flex flex-wrap gap-2">
+                {googleBusinessUrl && (
+                  <a
+                    href={googleBusinessUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-walco-green-400/50 hover:text-walco-green-400"
+                  >
+                    <span>Google Meu Negócio</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+                {instagramUrl && (
+                  <a
+                    href={instagramUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-walco-green-400/50 hover:text-walco-green-400"
+                  >
+                    <span>Instagram</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+                {linkedinUrl && (
+                  <a
+                    href={linkedinUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-walco-green-400/50 hover:text-walco-green-400"
+                  >
+                    <span>LinkedIn</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Navigation column */}
-          <div className="md:col-span-3">
+          <div className="md:col-span-2">
             <h3 className="text-xs font-bold tracking-[0.18em] text-white uppercase">Navegação</h3>
             <ul className="mt-4 space-y-2.5 text-sm">
               {[
@@ -44,8 +86,9 @@ export function Footer() {
                 { href: '#solucoes', label: 'Soluções' },
                 { href: '#tecnologia', label: 'Solar & BESS' },
                 { href: '#metodologia', label: 'Metodologia' },
+                { href: '#sobre', label: 'Sobre' },
+                { href: '#duvidas', label: 'Dúvidas Frequentes' },
                 { href: '#contato', label: 'Contato' },
-                // { href: '#sobre', label: 'Sobre' }, // Oculto temporariamente
               ].map((link) => (
                 <li key={link.href}>
                   <a href={link.href} className="transition-colors hover:text-walco-green-400">
@@ -57,7 +100,7 @@ export function Footer() {
           </div>
 
           {/* Services column */}
-          <div className="md:col-span-4">
+          <div className="md:col-span-3">
             <h3 className="text-xs font-bold tracking-[0.18em] text-white uppercase">
               Nossos Serviços
             </h3>
@@ -68,6 +111,49 @@ export function Footer() {
                   <span>{svc.title}</span>
                 </li>
               ))}
+            </ul>
+          </div>
+
+          {/* Service Area & Direct Contact (NAP alignment for Local SEO & Google Business Profile) */}
+          <div className="md:col-span-3">
+            <h3 className="text-xs font-bold tracking-[0.18em] text-white uppercase">
+              Atendimento & Cobertura
+            </h3>
+            <ul className="mt-4 space-y-3 text-sm text-slate-400">
+              {location && (
+                <li className="flex items-start gap-2.5">
+                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-walco-green-400" />
+                  <span>{location}</span>
+                </li>
+              )}
+              {businessHours && (
+                <li className="flex items-start gap-2.5">
+                  <Clock className="mt-0.5 h-4 w-4 shrink-0 text-walco-green-400" />
+                  <span>{businessHours}</span>
+                </li>
+              )}
+              {phoneDisplay && (
+                <li className="flex items-center gap-2.5">
+                  <Phone className="h-4 w-4 shrink-0 text-walco-green-400" />
+                  <a
+                    href={`tel:+${whatsappDigits}`}
+                    className="font-medium text-slate-200 transition-colors hover:text-walco-green-400"
+                  >
+                    {phoneDisplay}
+                  </a>
+                </li>
+              )}
+              {email && (
+                <li className="flex items-center gap-2.5">
+                  <Mail className="h-4 w-4 shrink-0 text-walco-green-400" />
+                  <a
+                    href={`mailto:${email}`}
+                    className="font-medium text-slate-200 transition-colors hover:text-walco-green-400"
+                  >
+                    {email}
+                  </a>
+                </li>
+              )}
             </ul>
           </div>
         </div>

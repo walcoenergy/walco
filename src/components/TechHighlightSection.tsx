@@ -20,6 +20,8 @@ export function TechHighlightSection({ onSelectService }: TechHighlightSectionPr
               <img
                 src="/images/bess-solar.jpg"
                 alt="Sistema de armazenamento de energia com baterias BESS integrado à usina solar fotovoltaica"
+                loading="lazy"
+                decoding="async"
                 className="aspect-video w-full object-cover"
               />
               <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-gradient-to-r from-walco-navy-900 via-walco-navy-600 to-walco-green-500" />
@@ -134,6 +136,8 @@ export function TechHighlightSection({ onSelectService }: TechHighlightSectionPr
               <img
                 src="/images/engenharia-infra.jpg"
                 alt="Sala elétrica moderna com painéis industriais e acabamento técnico de alta precisão"
+                loading="lazy"
+                decoding="async"
                 className="aspect-video w-full object-cover"
               />
               <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-gradient-to-r from-walco-green-500 via-walco-navy-600 to-walco-navy-900" />

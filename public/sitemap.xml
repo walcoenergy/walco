@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset
+  xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+  xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"
+>
+  <url>
+    <loc>https://walco.com.br/</loc>
+    <lastmod>2026-12-07</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+    <image:image>
+      <image:loc>https://walco.com.br/og-image.jpg</image:loc>
+      <image:title>Walco Serviços de Energia Elétrica — Soluções em Energia</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://walco.com.br/images/hero-engenharia.jpg</image:loc>
+      <image:title>Infraestrutura elétrica moderna e usina solar fotovoltaica Walco</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://walco.com.br/images/bess-solar.jpg</image:loc>
+      <image:title>Sistema de armazenamento de energia com baterias BESS e energia solar</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://walco.com.br/images/engenharia-infra.jpg</image:loc>
+      <image:title>Painéis elétricos industriais e instalações corporativas Walco</image:title>
+    </image:image>
+  </url>
+</urlset>

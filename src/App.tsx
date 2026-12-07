@@ -5,6 +5,8 @@ import { PillarsBar } from './components/PillarsBar';
 import { ServicesSection } from './components/ServicesSection';
 import { TechHighlightSection } from './components/TechHighlightSection';
 import { MethodologySection } from './components/MethodologySection';
+import { AboutSection } from './components/AboutSection';
+import { FaqSection } from './components/FaqSection';
 import { ContactSection } from './components/ContactSection';
 import { Footer } from './components/Footer';
 import { QuickServiceModal } from './components/QuickServiceModal';
@@ -23,6 +25,8 @@ export function App() {
         <ServicesSection onSelectService={setSelectedService} />
         <TechHighlightSection onSelectService={setSelectedService} />
         <MethodologySection />
+        <AboutSection />
+        <FaqSection />
         <ContactSection selectedService={selectedService} />
       </main>
       <Footer />

@@ -24,6 +24,8 @@ export function Hero({ onOpenQuickModal }: HeroProps) {
         <img
           src="/images/hero-engenharia.jpg"
           alt="Infraestrutura elétrica moderna e usina de energia solar fotovoltaica"
+          fetchPriority="high"
+          decoding="async"
           className="h-full w-full object-cover object-center opacity-72"
         />
         <div className="absolute inset-0 bg-gradient-to-r from-walco-navy-950 via-walco-navy-950/88 to-walco-navy-950/35" />
@@ -68,7 +70,7 @@ export function Hero({ onOpenQuickModal }: HeroProps) {
               A <strong className="font-semibold text-white">{COMPANY_CONFIG.brandName}</strong> atua
               com rigor técnico em projetos elétricos, execução de instalações e serviços elétricos,
               laudos técnicos, energia solar fotovoltaica e sistemas de armazenamento com baterias
-              (BESS).
+              (BESS). Atendimento em Goiânia, Região Metropolitana e todo o estado de Goiás.
             </p>
 
             {/* Single refined glass-outline CTA (non-competing with the Quick Triage Panel) */}

@@ -9,7 +9,10 @@ const ICONS = {
 
 export function PillarsBar() {
   return (
-    <section id="sobre" className="relative z-10 -mt-10 px-4 sm:px-6 lg:px-8">
+    <section
+      aria-label="Pilares institucionais"
+      className="relative z-10 -mt-10 px-4 sm:px-6 lg:px-8"
+    >
       <div className="mx-auto max-w-7xl">
         <div className="grid grid-cols-1 divide-y divide-slate-200/80 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xl shadow-walco-navy-900/8 md:grid-cols-3 md:divide-x md:divide-y-0">
           {INSTITUTIONAL_PILLARS.map((pillar) => {
