@@ -12,6 +12,7 @@ export default defineConfig(({ isSsrBuild }) => ({
           input: {
             main: 'index.html',
             bio: 'bio/index.html',
+            app: 'app/index.html',
           },
         },
       },

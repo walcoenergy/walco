@@ -1,0 +1,27 @@
+{
+  "name": "Walco Serviços de Energia Elétrica",
+  "short_name": "Walco",
+  "description": "Projetos elétricos, execução de instalações, laudos técnicos, energia solar fotovoltaica, sistemas BESS e atendimento rápido em Goiânia e Goiás.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#03152E",
+  "theme_color": "#051C3D",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

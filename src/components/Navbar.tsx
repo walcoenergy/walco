@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Menu, X, ArrowUpRight } from 'lucide-react';
+import { Menu, X, ArrowUpRight, LogIn } from 'lucide-react';
 import { COMPANY_CONFIG } from '../config/company';
 
 interface NavLinkItem {
@@ -106,10 +106,17 @@ export function Navbar() {
         </nav>
 
         {/* Desktop CTA */}
-        <div className="hidden items-center gap-3 md:flex">
+        <div className="hidden items-center gap-2.5 md:flex">
+          <a
+            href="/app/"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-walco-navy-900 transition-all hover:border-walco-navy-900 hover:bg-walco-surface focus:outline-none focus:ring-2 focus:ring-walco-navy-600/30"
+          >
+            <LogIn className="h-4 w-4 text-walco-green-600" />
+            <span>Entrar</span>
+          </a>
           <a
             href="#contato"
-            className="inline-flex items-center gap-2 rounded-lg bg-walco-navy-900 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-walco-navy-800 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-walco-green-500 focus:ring-offset-2"
+            className="inline-flex items-center gap-2 rounded-lg bg-walco-navy-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-walco-navy-800 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-walco-green-500 focus:ring-offset-2 lg:px-5"
           >
             <span>Solicitar Orçamento</span>
             <ArrowUpRight className="h-4 w-4 text-walco-green-400" />
@@ -151,7 +158,15 @@ export function Navbar() {
               );
             })}
           </nav>
-          <div className="mt-4 border-t border-slate-100 pt-4">
+          <div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4">
+            <a
+              href="/app/"
+              onClick={() => setMobileOpen(false)}
+              className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-walco-navy-900 transition-colors hover:bg-walco-surface"
+            >
+              <LogIn className="h-4 w-4 text-walco-green-600" />
+              <span>Entrar (Área Restrita)</span>
+            </a>
             <a
               href="#contato"
               onClick={() => setMobileOpen(false)}

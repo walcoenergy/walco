@@ -14,6 +14,8 @@ interface ImportMetaEnv {
   readonly VITE_GA_MEASUREMENT_ID?: string;
   readonly VITE_WALCO_EMAIL_ENDPOINT_URL?: string;
   readonly VITE_WALCO_ERP_WEBHOOK_URL?: string;
+  readonly VITE_SUPABASE_URL?: string;
+  readonly VITE_SUPABASE_ANON_KEY?: string;
 }
 
 interface ImportMeta {

@@ -89,6 +89,7 @@ export function Footer() {
                 { href: '#sobre', label: 'Sobre' },
                 { href: '#duvidas', label: 'Dúvidas Frequentes' },
                 { href: '#contato', label: 'Contato' },
+                { href: '/app/', label: 'Área Restrita' },
               ].map((link) => (
                 <li key={link.href}>
                   <a href={link.href} className="transition-colors hover:text-walco-green-400">
