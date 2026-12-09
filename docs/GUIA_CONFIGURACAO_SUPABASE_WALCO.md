@@ -37,12 +37,14 @@ Para que links de convite e redefinição de senha funcionem em produção e loc
 ## 3. Criar Tabelas, Políticas RLS e Módulos Iniciais
 
 1. No menu esquerdo do Supabase, abra **SQL Editor**.
-2. Copie todo o conteúdo do arquivo [`supabase/migrations/001_walco_access_control.sql`](../supabase/migrations/001_walco_access_control.sql) e clique em **Run**.
-3. Confirme que não houve erros — serão criadas as tabelas:
+2. Copie todo o conteúdo do arquivo [`supabase/migrations/001_walco_access_control.sql`](../supabase/migrations/001_walco_access_control.sql) e clique em **Run** (seguido por [`002_walco_harden_functions_and_indexes.sql`](../supabase/migrations/002_walco_harden_functions_and_indexes.sql) caso ainda não aplicado).
+3. Em seguida, copie e execute [`supabase/migrations/003_solar_calculator_module.sql`](../supabase/migrations/003_solar_calculator_module.sql) para cadastrar o módulo **Calculadora Solar FV** e criar a tabela `public.solar_simulations` com RLS.
+4. Confirme que não houve erros — serão criadas as tabelas:
    - `public.user_profiles`
    - `public.app_modules`
    - `public.user_module_access`
    - `public.access_audit_logs`
+   - `public.solar_simulations`
 
 ---
 

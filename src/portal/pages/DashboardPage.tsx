@@ -3,6 +3,7 @@ import {
   Blocks,
   LayoutDashboard,
   ShieldCheck,
+  Sun,
   UserCheck,
   Users,
 } from 'lucide-react';
@@ -103,6 +104,8 @@ export function DashboardPage() {
                     <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-walco-navy-900 text-walco-green-400">
                       {mod.slug === 'usuarios' ? (
                         <Users className="h-5 w-5" />
+                      ) : mod.slug === 'calculadora-solar' ? (
+                        <Sun className="h-5 w-5" />
                       ) : (
                         <LayoutDashboard className="h-5 w-5" />
                       )}

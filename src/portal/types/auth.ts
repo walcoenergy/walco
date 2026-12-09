@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 
 export type UserRole = 'admin' | 'operador' | 'cliente';
 
@@ -80,10 +80,11 @@ export interface PortalModuleDefinition {
   title: string;
   shortTitle: string;
   description: string;
-  icon: 'layout-dashboard' | 'users' | 'wrench' | 'file-text' | 'zap';
+  icon: 'layout-dashboard' | 'users' | 'wrench' | 'file-text' | 'zap' | 'sun';
   allowedRoles: UserRole[];
   /** Se true, Operador/Cliente precisam de permissão explícita na matriz user_module_access. */
   requiresExplicitGrant?: boolean;
   routeHash: string;
+  component?: ComponentType;
   render?: () => ReactNode;
 }

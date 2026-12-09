@@ -1,0 +1,40 @@
+import type { PortalModuleDefinition } from '../types/auth';
+import { SolarCalculatorModule } from './solar-calculator/SolarCalculatorModule';
+
+/**
+ * Registro central de módulos do Portal Walco (/app/).
+ */
+export const PORTAL_MODULES: PortalModuleDefinition[] = [
+  {
+    slug: 'painel',
+    title: 'Visão Geral',
+    shortTitle: 'Painel',
+    description: 'Resumo de acesso, módulos liberados e atalhos rápidos do portal Walco.',
+    icon: 'layout-dashboard',
+    allowedRoles: ['admin', 'operador', 'cliente'],
+    requiresExplicitGrant: false,
+    routeHash: '#/painel',
+  },
+  {
+    slug: 'calculadora-solar',
+    title: 'Calculadora Solar FV',
+    shortTitle: 'Calculadora Solar',
+    description:
+      'Estimativa de geração fotovoltaica, overload CC/CA, perda por clipping, sazonalidade e Lei 14.300.',
+    icon: 'sun',
+    allowedRoles: ['admin', 'operador', 'cliente'],
+    requiresExplicitGrant: true,
+    routeHash: '#/modulo/calculadora-solar',
+    component: SolarCalculatorModule,
+  },
+  {
+    slug: 'usuarios',
+    title: 'Usuários & Permissões',
+    shortTitle: 'Usuários',
+    description: 'Cadastro controlado de contas, papéis, bloqueio de acesso e liberação de módulos.',
+    icon: 'users',
+    allowedRoles: ['admin'],
+    requiresExplicitGrant: true,
+    routeHash: '#/usuarios',
+  },
+];

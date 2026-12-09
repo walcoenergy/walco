@@ -6,6 +6,7 @@ import {
   LogOut,
   Menu,
   ShieldCheck,
+  Sun,
   UserCircle2,
   Users,
   Wrench,
@@ -23,6 +24,7 @@ const MODULE_ICONS: Record<PortalModuleDefinition['icon'], typeof LayoutDashboar
   wrench: Wrench,
   'file-text': FileText,
   zap: Zap,
+  sun: Sun,
 };
 
 interface PortalLayoutProps {

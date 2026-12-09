@@ -1,13 +1,8 @@
 import type { PortalModuleDefinition } from '../types/auth';
+import { SolarCalculatorModule } from './solar-calculator/SolarCalculatorModule';
 
 /**
  * Registro central de módulos do Portal Walco (/app/).
- *
- * Para acoplar a próxima aplicação após esta base de acesso:
- * 1. Insira o slug do novo módulo em `supabase/migrations/` (tabela `app_modules`).
- * 2. Adicione uma entrada neste array com `slug`, `title`, `allowedRoles`, `requiresExplicitGrant: true`
- *    e `render: () => <SeuNovoModulo />`.
- * O menu lateral, a proteção de rota e a matriz de permissões por usuário passam a reconhecê-lo automaticamente.
  */
 export const PORTAL_MODULES: PortalModuleDefinition[] = [
   {
@@ -19,6 +14,18 @@ export const PORTAL_MODULES: PortalModuleDefinition[] = [
     allowedRoles: ['admin', 'operador', 'cliente'],
     requiresExplicitGrant: false,
     routeHash: '#/painel',
+  },
+  {
+    slug: 'calculadora-solar',
+    title: 'Calculadora Solar FV',
+    shortTitle: 'Calculadora Solar',
+    description:
+      'Estimativa de geração fotovoltaica, overload CC/CA, perda por clipping, sazonalidade e Lei 14.300.',
+    icon: 'sun',
+    allowedRoles: ['admin', 'operador', 'cliente'],
+    requiresExplicitGrant: true,
+    routeHash: '#/modulo/calculadora-solar',
+    component: SolarCalculatorModule,
   },
   {
     slug: 'usuarios',

@@ -10,6 +10,7 @@ import {
   Lock,
   Mail,
   ShieldCheck,
+  Sun,
 } from 'lucide-react';
 import { COMPANY_CONFIG } from '../../config/company';
 import { useAuth } from '../context/AuthContext';
@@ -127,6 +128,14 @@ export function LoginPage() {
                     <code className="break-all font-mono">docs/GUIA_CONFIGURACAO_SUPABASE_WALCO.md</code>.
                   </li>
                 </ol>
+
+                <a
+                  href="#/preview/calculadora-solar"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-walco-navy-900 px-4 py-3 text-xs font-bold text-white shadow-sm transition-colors hover:bg-walco-navy-800 sm:text-sm"
+                >
+                  <Sun className="h-4 w-4 text-walco-green-400" />
+                  <span>Abrir Pré-visualização da Calculadora Solar FV</span>
+                </a>
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="space-y-4">
