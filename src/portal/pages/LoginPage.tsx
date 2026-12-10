@@ -63,12 +63,12 @@ export function LoginPage() {
 
       <div className="mx-auto w-full max-w-md">
         {/* Brand header */}
-        <div className="mb-7 text-center">
-          <a href="/" className="inline-block focus:outline-none">
+        <div className="mb-7 flex flex-col items-center text-center">
+          <a href="/" className="inline-flex justify-center focus:outline-none">
             <img
               src="/brand/walco-logo-dark.png"
               alt={COMPANY_CONFIG.commercialIdentity}
-              className="mx-auto h-11 w-auto object-contain"
+              className="h-12 w-auto object-contain"
             />
           </a>
           <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3.5 py-1 text-[11px] font-bold tracking-[0.18em] text-walco-green-400 uppercase">
@@ -265,13 +265,13 @@ export function LoginPage() {
           </div>
         </div>
 
-        <div className="mt-6 text-center">
+        <div className="mt-6 flex justify-center">
           <a
             href="/"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 transition-colors hover:text-walco-green-400"
+            className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-4 py-1.5 text-xs font-medium text-slate-200 transition-all hover:border-walco-green-400/40 hover:bg-white/10 hover:text-walco-green-400 focus:outline-none focus:ring-2 focus:ring-walco-green-500/40"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Voltar para o site institucional ({COMPANY_CONFIG.websiteUrl})</span>
+            <span>Voltar para o site institucional</span>
           </a>
         </div>
       </div>
