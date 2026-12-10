@@ -1,5 +1,10 @@
 import { supabase } from '../../lib/supabase';
-import type { RegulatoryClass, SolarCalculationInput, SolarCalculationResult } from './solarMath';
+import type {
+  RegulatoryClass,
+  SolarCalculationInput,
+  SolarCalculationResult,
+  SolarEquipmentDetails,
+} from './solarMath';
 
 export interface SolarSimulationRecord {
   id: string;
@@ -12,6 +17,10 @@ export interface SolarSimulationRecord {
   hsp: number;
   dc_power_kwp: number;
   ac_power_kw: number;
+  module_power_wp: number | null;
+  module_quantity: number | null;
+  inverter_unit_kw: number | null;
+  inverter_quantity: number | null;
   pr_percent: number;
   tariff_brl: number;
   overload_percent: number;
@@ -74,12 +83,14 @@ export interface SaveSolarSimulationParams {
   cityLabel: string;
   isCustomHsp: boolean;
   input: SolarCalculationInput;
+  equipment?: SolarEquipmentDetails;
   result: SolarCalculationResult;
 }
 
 export async function saveSolarSimulation(
   params: SaveSolarSimulationParams
 ): Promise<{ item: SolarSimulationRecord | null; error: string | null }> {
+  const eq = params.equipment;
   const rowPayload = {
     user_id: params.userId,
     project_name: params.projectName.trim(),
@@ -90,6 +101,14 @@ export async function saveSolarSimulation(
     hsp: Number(params.input.hsp.toFixed(2)),
     dc_power_kwp: Number(params.input.dcPowerKwp.toFixed(2)),
     ac_power_kw: Number(params.input.acPowerKw.toFixed(2)),
+    module_power_wp:
+      eq?.modulePowerWp && eq.modulePowerWp > 0 ? Number(eq.modulePowerWp.toFixed(2)) : null,
+    module_quantity:
+      eq?.moduleQuantity && eq.moduleQuantity > 0 ? Math.round(eq.moduleQuantity) : null,
+    inverter_unit_kw:
+      eq?.inverterUnitKw && eq.inverterUnitKw > 0 ? Number(eq.inverterUnitKw.toFixed(2)) : null,
+    inverter_quantity:
+      eq?.inverterQuantity && eq.inverterQuantity > 0 ? Math.round(eq.inverterQuantity) : null,
     pr_percent: Number(params.input.prPercent.toFixed(2)),
     tariff_brl: Number(params.input.tariffBrl.toFixed(4)),
     overload_percent: Number(params.result.overloadPercent.toFixed(2)),

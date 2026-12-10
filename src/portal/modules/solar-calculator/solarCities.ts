@@ -8,21 +8,22 @@ export interface SolarCityOption {
 export const CUSTOM_CITY_KEY = 'custom';
 
 /**
- * Índice médio diário de Horas de Sol Pleno (HSP em kWh/m²/dia) para cidades brasileiras.
+ * Índice médio diário de Horas de Sol Pleno (HSP em kWh/m²/dia) para cidades brasileiras
+ * (ajustado com margem conservadora de -0,25 HSP).
  */
 export const SOLAR_CITIES: SolarCityOption[] = [
-  { key: 'goiania-go', label: 'Goiânia - GO', state: 'GO', hsp: 5.4 },
-  { key: 'brasilia-df', label: 'Brasília - DF', state: 'DF', hsp: 5.45 },
-  { key: 'cuiaba-mt', label: 'Cuiabá - MT', state: 'MT', hsp: 5.35 },
-  { key: 'campo-grande-ms', label: 'Campo Grande - MS', state: 'MS', hsp: 5.25 },
-  { key: 'campinas-sp', label: 'Campinas - SP', state: 'SP', hsp: 5.15 },
-  { key: 'sao-paulo-sp', label: 'São Paulo - SP', state: 'SP', hsp: 4.65 },
-  { key: 'belo-horizonte-mg', label: 'Belo Horizonte - MG', state: 'MG', hsp: 5.3 },
-  { key: 'palmas-to', label: 'Palmas - TO', state: 'TO', hsp: 5.55 },
-  { key: 'fortaleza-ce', label: 'Fortaleza - CE', state: 'CE', hsp: 5.75 },
-  { key: 'petrolina-pe', label: 'Petrolina - PE', state: 'PE', hsp: 5.9 },
-  { key: 'curitiba-pr', label: 'Curitiba - PR', state: 'PR', hsp: 4.45 },
-  { key: 'porto-alegre-rs', label: 'Porto Alegre - RS', state: 'RS', hsp: 4.6 },
+  { key: 'goiania-go', label: 'Goiânia - GO', state: 'GO', hsp: 5.15 },
+  { key: 'brasilia-df', label: 'Brasília - DF', state: 'DF', hsp: 5.2 },
+  { key: 'cuiaba-mt', label: 'Cuiabá - MT', state: 'MT', hsp: 5.1 },
+  { key: 'campo-grande-ms', label: 'Campo Grande - MS', state: 'MS', hsp: 5.0 },
+  { key: 'campinas-sp', label: 'Campinas - SP', state: 'SP', hsp: 4.9 },
+  { key: 'sao-paulo-sp', label: 'São Paulo - SP', state: 'SP', hsp: 4.4 },
+  { key: 'belo-horizonte-mg', label: 'Belo Horizonte - MG', state: 'MG', hsp: 5.05 },
+  { key: 'palmas-to', label: 'Palmas - TO', state: 'TO', hsp: 5.3 },
+  { key: 'fortaleza-ce', label: 'Fortaleza - CE', state: 'CE', hsp: 5.5 },
+  { key: 'petrolina-pe', label: 'Petrolina - PE', state: 'PE', hsp: 5.65 },
+  { key: 'curitiba-pr', label: 'Curitiba - PR', state: 'PR', hsp: 4.2 },
+  { key: 'porto-alegre-rs', label: 'Porto Alegre - RS', state: 'RS', hsp: 4.35 },
 ];
 
 export interface SeasonalMonthConfig {

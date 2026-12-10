@@ -3,6 +3,36 @@ import { SEASONAL_MONTHS, type SeasonalMonthConfig } from './solarCities';
 export type OverloadStatus = 'subdimensionado' | 'ideal' | 'limite_alto' | 'elevado';
 export type RegulatoryClass = 'microgeracao' | 'minigeracao';
 
+export interface SolarEquipmentDetails {
+  modulePowerWp?: number | null;
+  moduleQuantity?: number | null;
+  inverterUnitKw?: number | null;
+  inverterQuantity?: number | null;
+}
+
+export interface EquipmentTotalsResult {
+  totalDcKwp: number | null;
+  totalAcKw: number | null;
+}
+
+export function calculateEquipmentTotals(
+  equipment: SolarEquipmentDetails
+): EquipmentTotalsResult {
+  const { modulePowerWp, moduleQuantity, inverterUnitKw, inverterQuantity } = equipment;
+
+  const totalDcKwp =
+    modulePowerWp && moduleQuantity && modulePowerWp > 0 && moduleQuantity > 0
+      ? (modulePowerWp * moduleQuantity) / 1000
+      : null;
+
+  const totalAcKw =
+    inverterUnitKw && inverterQuantity && inverterUnitKw > 0 && inverterQuantity > 0
+      ? inverterUnitKw * inverterQuantity
+      : null;
+
+  return { totalDcKwp, totalAcKw };
+}
+
 export interface SolarCalculationInput {
   dcPowerKwp: number;
   acPowerKw: number;
@@ -189,12 +219,35 @@ function formatCurrencyPtBr(value: number): string {
   }).format(value);
 }
 
+export function formatEquipmentSummary(equipment?: SolarEquipmentDetails): string {
+  if (!equipment) return '';
+  const parts: string[] = [];
+  if (
+    equipment.moduleQuantity &&
+    equipment.modulePowerWp &&
+    equipment.moduleQuantity > 0 &&
+    equipment.modulePowerWp > 0
+  ) {
+    parts.push(`${equipment.moduleQuantity} módulos de ${equipment.modulePowerWp} Wp`);
+  }
+  if (
+    equipment.inverterQuantity &&
+    equipment.inverterUnitKw &&
+    equipment.inverterQuantity > 0 &&
+    equipment.inverterUnitKw > 0
+  ) {
+    parts.push(`${equipment.inverterQuantity} inversor(es) de ${equipment.inverterUnitKw} kW`);
+  }
+  return parts.join(' | ');
+}
+
 export interface WhatsappProposalParams {
   projectName?: string;
   clientName?: string;
   cityLabel: string;
   input: SolarCalculationInput;
   result: SolarCalculationResult;
+  equipment?: SolarEquipmentDetails;
 }
 
 export function formatWhatsappProposalSummary({
@@ -203,7 +256,9 @@ export function formatWhatsappProposalSummary({
   cityLabel,
   input,
   result,
+  equipment,
 }: WhatsappProposalParams): string {
+  const equipmentLine = formatEquipmentSummary(equipment);
   const lines = [
     '*ESTIMATIVA DE GERAÇÃO SOLAR FOTOVOLTAICA — WALCO*',
     projectName?.trim() ? `Projeto: *${projectName.trim()}*` : '',
@@ -211,6 +266,7 @@ export function formatWhatsappProposalSummary({
     `Localização: *${cityLabel}* (HSP: ${formatNumberPtBr(input.hsp, 2)} kWh/m²/dia)`,
     '',
     '*Dimensionamento Técnico:*',
+    equipmentLine ? `• Equipamentos: ${equipmentLine}` : '',
     `• Potência Total dos Módulos (CC): *${formatNumberPtBr(input.dcPowerKwp, 2)} kWp*`,
     `• Potência Nominal do Inversor (CA): *${formatNumberPtBr(input.acPowerKw, 2)} kW*`,
     `• Overload CC/CA: *${formatNumberPtBr(result.overloadPercent, 1)}%* (${result.overloadStatusLabel})`,

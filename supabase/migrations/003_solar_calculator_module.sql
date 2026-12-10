@@ -72,6 +72,10 @@ create table if not exists public.solar_simulations (
   hsp numeric(5,2) not null,
   dc_power_kwp numeric(10,2) not null,
   ac_power_kw numeric(10,2) not null,
+  module_power_wp numeric(8,2),
+  module_quantity int,
+  inverter_unit_kw numeric(10,2),
+  inverter_quantity int,
   pr_percent numeric(5,2) not null,
   tariff_brl numeric(8,4) not null,
   overload_percent numeric(8,2) not null,
@@ -92,7 +96,9 @@ create index if not exists idx_solar_simulations_user_created
 create index if not exists idx_solar_simulations_created
   on public.solar_simulations (created_at desc);
 
--- 4. Row Level Security (RLS)
+-- 4. Exposição na Data API + Row Level Security (RLS)
+grant select, insert, delete on table public.solar_simulations to authenticated;
+
 alter table public.solar_simulations enable row level security;
 
 drop policy if exists "solar_simulations_select_permitted" on public.solar_simulations;

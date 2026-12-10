@@ -1,4 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type {
@@ -44,83 +52,96 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [needsPasswordReset, setNeedsPasswordReset] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
+  // Mantém o ID do usuário já carregado para evitar recarregar/desmontar a tela no TOKEN_REFRESHED ao trocar de aba
+  const loadedUserIdRef = useRef<string | null>(null);
+
   const clearAuthError = useCallback(() => setAuthError(null), []);
 
-  const loadUserContext = useCallback(async (activeSession: Session | null) => {
-    if (!supabase || !activeSession?.user) {
-      setProfile(null);
-      setModules([]);
-      setPermissions({});
-      setLoading(false);
-      return;
-    }
+  const loadUserContext = useCallback(
+    async (activeSession: Session | null, options?: { silent?: boolean }) => {
+      const silent = Boolean(options?.silent);
 
-    setLoading(true);
-    try {
-      const userId = activeSession.user.id;
-      const { data: profileData, error: profileErr } = await supabase
-        .from('user_profiles')
-        .select('*')
-        .eq('id', userId)
-        .single<UserProfile>();
-
-      if (profileErr || !profileData) {
-        await supabase.auth.signOut();
-        setSession(null);
+      if (!supabase || !activeSession?.user) {
+        loadedUserIdRef.current = null;
         setProfile(null);
         setModules([]);
         setPermissions({});
-        setAuthError(
-          'Perfil de acesso não encontrado. Solicite ao administrador da Walco o cadastro do seu usuário.'
-        );
+        setLoading(false);
         return;
       }
 
-      if (!profileData.is_active) {
-        await supabase.auth.signOut();
-        setSession(null);
-        setProfile(null);
-        setModules([]);
-        setPermissions({});
-        setAuthError(
-          'Sua conta está temporariamente bloqueada ou inativa. Entre em contato com o administrador da Walco.'
-        );
-        return;
+      if (!silent) {
+        setLoading(true);
       }
 
-      const [modulesRes, grantsRes] = await Promise.all([
-        supabase
-          .from('app_modules')
+      try {
+        const userId = activeSession.user.id;
+        const { data: profileData, error: profileErr } = await supabase
+          .from('user_profiles')
           .select('*')
-          .eq('is_enabled', true)
-          .order('sort_order', { ascending: true }),
-        supabase
-          .from('user_module_access')
-          .select('*')
-          .eq('user_id', userId),
-      ]);
+          .eq('id', userId)
+          .single<UserProfile>();
 
-      const permMap: Record<string, ModulePermission> = {};
-      for (const row of (grantsRes.data ?? []) as UserModuleAccessRecord[]) {
-        permMap[row.module_slug] = {
-          canView: row.can_view,
-          canEdit: row.can_edit,
-        };
+        if (profileErr || !profileData) {
+          loadedUserIdRef.current = null;
+          await supabase.auth.signOut();
+          setSession(null);
+          setProfile(null);
+          setModules([]);
+          setPermissions({});
+          setAuthError(
+            'Perfil de acesso não encontrado. Solicite ao administrador da Walco o cadastro do seu usuário.'
+          );
+          return;
+        }
+
+        if (!profileData.is_active) {
+          loadedUserIdRef.current = null;
+          await supabase.auth.signOut();
+          setSession(null);
+          setProfile(null);
+          setModules([]);
+          setPermissions({});
+          setAuthError(
+            'Sua conta está temporariamente bloqueada ou inativa. Entre em contato com o administrador da Walco.'
+          );
+          return;
+        }
+
+        const [modulesRes, grantsRes] = await Promise.all([
+          supabase
+            .from('app_modules')
+            .select('*')
+            .eq('is_enabled', true)
+            .order('sort_order', { ascending: true }),
+          supabase.from('user_module_access').select('*').eq('user_id', userId),
+        ]);
+
+        const permMap: Record<string, ModulePermission> = {};
+        for (const row of (grantsRes.data ?? []) as UserModuleAccessRecord[]) {
+          permMap[row.module_slug] = {
+            canView: row.can_view,
+            canEdit: row.can_edit,
+          };
+        }
+
+        loadedUserIdRef.current = userId;
+        setProfile(profileData);
+        setModules((modulesRes.data ?? []) as AppModuleRecord[]);
+        setPermissions(permMap);
+        if (profileData.must_change_password) {
+          setNeedsPasswordReset(true);
+        }
+
+        if (!silent) {
+          void supabase.rpc('record_my_login');
+        }
+      } finally {
+        setLoading(false);
       }
-
-      setProfile(profileData);
-      setModules((modulesRes.data ?? []) as AppModuleRecord[]);
-      setPermissions(permMap);
-      if (profileData.must_change_password) {
-        setNeedsPasswordReset(true);
-      }
-
-      // Atualiza último login sem travar a renderização
-      void supabase.rpc('record_my_login');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
     if (!supabase) {
@@ -133,7 +154,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void supabase.auth.getSession().then(({ data }) => {
       if (!mounted) return;
       setSession(data.session);
-      void loadUserContext(data.session);
+      void loadUserContext(data.session, { silent: false });
     });
 
     const {
@@ -144,9 +165,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (event === 'PASSWORD_RECOVERY') {
         setNeedsPasswordReset(true);
+        if (nextSession) {
+          void loadUserContext(nextSession, { silent: loadedUserIdRef.current === nextSession.user.id });
+        }
+        return;
       }
 
       if (event === 'SIGNED_OUT') {
+        loadedUserIdRef.current = null;
         setProfile(null);
         setModules([]);
         setPermissions({});
@@ -155,9 +181,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      // Ao voltar de outra aba no navegador, o Supabase dispara TOKEN_REFRESHED / SIGNED_IN para o mesmo usuário.
+      // Atualizamos apenas a sessão sem chamar setLoading(true), preservando a tela e dados digitados.
+      if (event === 'TOKEN_REFRESHED') {
+        return;
+      }
+
+      const sameLoadedUser =
+        Boolean(nextSession?.user?.id) &&
+        nextSession?.user?.id === loadedUserIdRef.current;
+
+      if (sameLoadedUser) {
+        return;
+      }
+
       if (nextSession) {
-        void loadUserContext(nextSession);
+        void loadUserContext(nextSession, { silent: false });
       } else {
+        loadedUserIdRef.current = null;
         setLoading(false);
       }
     });
@@ -191,6 +232,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     if (!supabase) return;
+    loadedUserIdRef.current = null;
     await supabase.auth.signOut();
     setSession(null);
     setProfile(null);
@@ -231,14 +273,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       setNeedsPasswordReset(false);
-      await loadUserContext(session);
+      await loadUserContext(session, { silent: true });
       return { error: null };
     },
     [profile, session, loadUserContext]
   );
 
   const refreshProfile = useCallback(async () => {
-    await loadUserContext(session);
+    await loadUserContext(session, { silent: true });
   }, [loadUserContext, session]);
 
   const hasRole = useCallback(

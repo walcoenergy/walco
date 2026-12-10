@@ -5,10 +5,13 @@ import {
   Check,
   ChevronDown,
   Copy,
+  FileDown,
+  FileSpreadsheet,
   FolderOpen,
   Gauge,
   Loader2,
   MapPin,
+  RotateCcw,
   Save,
   SlidersHorizontal,
   Sun,
@@ -19,11 +22,14 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { CUSTOM_CITY_KEY, SOLAR_CITIES } from './solarCities';
 import {
+  calculateEquipmentTotals,
   calculateSolarEstimate,
   formatWhatsappProposalSummary,
   OVERLOAD_STATUS_META,
   type OverloadStatus,
+  type SolarEquipmentDetails,
 } from './solarMath';
+import { exportInteractiveSolarHtml, exportSolarProposalPdf } from './solarReportExporter';
 import { SolarSeasonalityChart } from './SolarSeasonalityChart';
 import {
   deleteSolarSimulation,
@@ -36,6 +42,38 @@ interface SolarCalculatorModuleProps {
   previewMode?: boolean;
 }
 
+interface DraftState {
+  dcPowerRaw: string;
+  acPowerRaw: string;
+  cityKey: string;
+  customHspRaw: string;
+  prPercent: number;
+  tariffRaw: string;
+  modulePowerWpRaw: string;
+  moduleQuantityRaw: string;
+  inverterUnitKwRaw: string;
+  inverterQuantityRaw: string;
+  projectName: string;
+  clientName: string;
+}
+
+const DRAFT_STORAGE_KEY = 'walco_solar_calc_draft_v2';
+
+const DEFAULT_DRAFT: DraftState = {
+  dcPowerRaw: '',
+  acPowerRaw: '',
+  cityKey: SOLAR_CITIES[0].key,
+  customHspRaw: SOLAR_CITIES[0].hsp.toFixed(2),
+  prPercent: 79,
+  tariffRaw: '1.10',
+  modulePowerWpRaw: '',
+  moduleQuantityRaw: '',
+  inverterUnitKwRaw: '',
+  inverterQuantityRaw: '1',
+  projectName: '',
+  clientName: '',
+};
+
 const OVERLOAD_BADGE_STYLES: Record<OverloadStatus, string> = {
   subdimensionado: 'border-slate-300 bg-slate-100 text-slate-700',
   ideal: 'border-emerald-300 bg-emerald-50 text-emerald-800',
@@ -43,11 +81,34 @@ const OVERLOAD_BADGE_STYLES: Record<OverloadStatus, string> = {
   elevado: 'border-rose-300 bg-rose-50 text-rose-800',
 };
 
+function readInitialDraft(): DraftState {
+  if (typeof window === 'undefined') return DEFAULT_DRAFT;
+  try {
+    const raw = window.sessionStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw) return DEFAULT_DRAFT;
+    const parsed = JSON.parse(raw) as Partial<DraftState>;
+    return {
+      ...DEFAULT_DRAFT,
+      ...parsed,
+      prPercent:
+        typeof parsed.prPercent === 'number' && parsed.prPercent >= 70 && parsed.prPercent <= 85
+          ? parsed.prPercent
+          : DEFAULT_DRAFT.prPercent,
+    };
+  } catch {
+    return DEFAULT_DRAFT;
+  }
+}
+
 function parseDecimalInput(raw: string): number {
   const normalized = raw.replace(',', '.').trim();
   if (!normalized) return 0;
   const num = Number(normalized);
   return Number.isFinite(num) ? num : 0;
+}
+
+function formatComputedInput(value: number, maxDecimals = 2): string {
+  return String(Number(value.toFixed(maxDecimals)));
 }
 
 function formatNumber(val: number, decimals = 1): string {
@@ -69,21 +130,30 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
   const { profile, canAccessModule } = useAuth();
   const canEdit = previewMode || canAccessModule('calculadora-solar', 'edit');
 
-  // Primary inputs (pre-populated with realistic commercial example in Goiânia)
-  const [dcPowerRaw, setDcPowerRaw] = useState('100.1');
-  const [acPowerRaw, setAcPowerRaw] = useState('75');
-  const [cityKey, setCityKey] = useState<string>(SOLAR_CITIES[0].key);
-  const [customHspRaw, setCustomHspRaw] = useState('5.40');
+  const initialDraft = useMemo(() => readInitialDraft(), []);
 
-  // Advanced accordion parameters
-  const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [prPercent, setPrPercent] = useState(79);
-  const [tariffRaw, setTariffRaw] = useState('0.95');
+  // Primary inputs (empty by default until user enters or loads a simulation)
+  const [dcPowerRaw, setDcPowerRaw] = useState(initialDraft.dcPowerRaw);
+  const [acPowerRaw, setAcPowerRaw] = useState(initialDraft.acPowerRaw);
+  const [cityKey, setCityKey] = useState<string>(initialDraft.cityKey);
+  const [customHspRaw, setCustomHspRaw] = useState(initialDraft.customHspRaw);
 
-  // Proposal save & copy controls
-  const [projectName, setProjectName] = useState('');
-  const [clientName, setClientName] = useState('');
+  // Open by default: Performance Ratio + Average Tariff (R$ 1,10/kWh)
+  const [prPercent, setPrPercent] = useState<number>(initialDraft.prPercent);
+  const [tariffRaw, setTariffRaw] = useState(initialDraft.tariffRaw);
+
+  // Collapsible Advanced Parameters: Equipment breakdown (closed by default)
+  const [equipmentOpen, setEquipmentOpen] = useState(false);
+  const [modulePowerWpRaw, setModulePowerWpRaw] = useState(initialDraft.modulePowerWpRaw);
+  const [moduleQuantityRaw, setModuleQuantityRaw] = useState(initialDraft.moduleQuantityRaw);
+  const [inverterUnitKwRaw, setInverterUnitKwRaw] = useState(initialDraft.inverterUnitKwRaw);
+  const [inverterQuantityRaw, setInverterQuantityRaw] = useState(initialDraft.inverterQuantityRaw);
+
+  // Proposal save, copy & export controls
+  const [projectName, setProjectName] = useState(initialDraft.projectName);
+  const [clientName, setClientName] = useState(initialDraft.clientName);
   const [copied, setCopied] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
@@ -94,6 +164,42 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
   const [loadingList, setLoadingList] = useState(true);
   const [historyLoadError, setHistoryLoadError] = useState<string | null>(null);
 
+  // Persist draft automatically in sessionStorage so switching tabs or portal routes never loses inputs
+  useEffect(() => {
+    try {
+      const draft: DraftState = {
+        dcPowerRaw,
+        acPowerRaw,
+        cityKey,
+        customHspRaw,
+        prPercent,
+        tariffRaw,
+        modulePowerWpRaw,
+        moduleQuantityRaw,
+        inverterUnitKwRaw,
+        inverterQuantityRaw,
+        projectName,
+        clientName,
+      };
+      window.sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+    } catch {
+      // Ignora silenciosamente se sessionStorage estiver restrito
+    }
+  }, [
+    dcPowerRaw,
+    acPowerRaw,
+    cityKey,
+    customHspRaw,
+    prPercent,
+    tariffRaw,
+    modulePowerWpRaw,
+    moduleQuantityRaw,
+    inverterUnitKwRaw,
+    inverterQuantityRaw,
+    projectName,
+    clientName,
+  ]);
+
   const selectedCity = useMemo(
     () => SOLAR_CITIES.find((c) => c.key === cityKey) ?? null,
     [cityKey]
@@ -102,6 +208,21 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
   const isCustomHsp = cityKey === CUSTOM_CITY_KEY || !selectedCity;
   const effectiveHsp = isCustomHsp ? parseDecimalInput(customHspRaw) : selectedCity.hsp;
   const cityLabel = isCustomHsp ? 'Personalizado (HSP manual)' : selectedCity.label;
+
+  const equipmentDetails: SolarEquipmentDetails = useMemo(
+    () => ({
+      modulePowerWp: parseDecimalInput(modulePowerWpRaw) || null,
+      moduleQuantity: parseDecimalInput(moduleQuantityRaw) || null,
+      inverterUnitKw: parseDecimalInput(inverterUnitKwRaw) || null,
+      inverterQuantity: parseDecimalInput(inverterQuantityRaw) || null,
+    }),
+    [modulePowerWpRaw, moduleQuantityRaw, inverterUnitKwRaw, inverterQuantityRaw]
+  );
+
+  const equipmentTotals = useMemo(
+    () => calculateEquipmentTotals(equipmentDetails),
+    [equipmentDetails]
+  );
 
   const calculationInput = useMemo(
     () => ({
@@ -142,6 +263,51 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
     }
   };
 
+  const syncModuleEquipment = (nextWpRaw: string, nextQtyRaw: string) => {
+    setModulePowerWpRaw(nextWpRaw);
+    setModuleQuantityRaw(nextQtyRaw);
+    const { totalDcKwp } = calculateEquipmentTotals({
+      modulePowerWp: parseDecimalInput(nextWpRaw),
+      moduleQuantity: parseDecimalInput(nextQtyRaw),
+    });
+    if (totalDcKwp !== null) {
+      setDcPowerRaw(formatComputedInput(totalDcKwp, 3));
+    }
+  };
+
+  const syncInverterEquipment = (nextUnitKwRaw: string, nextQtyRaw: string) => {
+    setInverterUnitKwRaw(nextUnitKwRaw);
+    setInverterQuantityRaw(nextQtyRaw);
+    const { totalAcKw } = calculateEquipmentTotals({
+      inverterUnitKw: parseDecimalInput(nextUnitKwRaw),
+      inverterQuantity: parseDecimalInput(nextQtyRaw),
+    });
+    if (totalAcKw !== null) {
+      setAcPowerRaw(formatComputedInput(totalAcKw, 2));
+    }
+  };
+
+  const handleResetAll = () => {
+    setDcPowerRaw(DEFAULT_DRAFT.dcPowerRaw);
+    setAcPowerRaw(DEFAULT_DRAFT.acPowerRaw);
+    setCityKey(DEFAULT_DRAFT.cityKey);
+    setCustomHspRaw(DEFAULT_DRAFT.customHspRaw);
+    setPrPercent(DEFAULT_DRAFT.prPercent);
+    setTariffRaw(DEFAULT_DRAFT.tariffRaw);
+    setModulePowerWpRaw(DEFAULT_DRAFT.modulePowerWpRaw);
+    setModuleQuantityRaw(DEFAULT_DRAFT.moduleQuantityRaw);
+    setInverterUnitKwRaw(DEFAULT_DRAFT.inverterUnitKwRaw);
+    setInverterQuantityRaw(DEFAULT_DRAFT.inverterQuantityRaw);
+    setProjectName(DEFAULT_DRAFT.projectName);
+    setClientName(DEFAULT_DRAFT.clientName);
+    setSaveFeedback(null);
+    try {
+      window.sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+    } catch {
+      // noop
+    }
+  };
+
   const handleCopyProposal = async () => {
     if (!result.isValid) return;
     const summary = formatWhatsappProposalSummary({
@@ -150,6 +316,7 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
       cityLabel,
       input: calculationInput,
       result,
+      equipment: equipmentDetails,
     });
 
     try {
@@ -157,7 +324,6 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2600);
     } catch {
-      // Fallback via textarea caso clipboard API esteja restrita
       const el = document.createElement('textarea');
       el.value = summary;
       document.body.appendChild(el);
@@ -167,6 +333,35 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2600);
     }
+  };
+
+  const handleExportPdf = async () => {
+    if (!result.isValid || exportingPdf) return;
+    setExportingPdf(true);
+    try {
+      await exportSolarProposalPdf({
+        projectName,
+        clientName,
+        cityLabel,
+        input: calculationInput,
+        result,
+        equipment: equipmentDetails,
+      });
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const handleExportInteractiveHtml = () => {
+    if (!result.isValid) return;
+    exportInteractiveSolarHtml({
+      projectName,
+      clientName,
+      cityLabel,
+      input: calculationInput,
+      result,
+      equipment: equipmentDetails,
+    });
   };
 
   const handleSaveSimulation = async (e: FormEvent<HTMLFormElement>) => {
@@ -185,6 +380,7 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
         cityLabel,
         isCustomHsp,
         input: calculationInput,
+        equipment: equipmentDetails,
         result,
       });
 
@@ -212,6 +408,10 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
     setCustomHspRaw(String(sim.hsp));
     setPrPercent(Number(sim.pr_percent));
     setTariffRaw(String(sim.tariff_brl));
+    setModulePowerWpRaw(sim.module_power_wp ? String(sim.module_power_wp) : '');
+    setModuleQuantityRaw(sim.module_quantity ? String(sim.module_quantity) : '');
+    setInverterUnitKwRaw(sim.inverter_unit_kw ? String(sim.inverter_unit_kw) : '');
+    setInverterQuantityRaw(sim.inverter_quantity ? String(sim.inverter_quantity) : '1');
     setProjectName(sim.project_name);
     setClientName(sim.client_name ?? '');
     setSaveFeedback({
@@ -227,6 +427,8 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
     }
   };
 
+  const hasAcPower = calculationInput.acPowerKw > 0;
+
   return (
     <div className="space-y-6">
       {/* Top SaaS Module Header */}
@@ -240,17 +442,27 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
               </span>
 
               {/* Lei 14.300 Dynamic Badge */}
-              <span
-                data-testid="regulatory-badge"
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${
-                  result.regulatoryClass === 'microgeracao'
-                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                    : 'border-amber-300 bg-amber-50 text-amber-900'
-                }`}
-              >
-                <Zap className="h-3.5 w-3.5" />
-                <span>Lei 14.300: {result.regulatoryLabel}</span>
-              </span>
+              {hasAcPower ? (
+                <span
+                  data-testid="regulatory-badge"
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${
+                    result.regulatoryClass === 'microgeracao'
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                      : 'border-amber-300 bg-amber-50 text-amber-900'
+                  }`}
+                >
+                  <Zap className="h-3.5 w-3.5" />
+                  <span>Lei 14.300: {result.regulatoryLabel}</span>
+                </span>
+              ) : (
+                <span
+                  data-testid="regulatory-badge"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-600"
+                >
+                  <Zap className="h-3.5 w-3.5 text-slate-400" />
+                  <span>Lei 14.300: aguardando potência do inversor</span>
+                </span>
+              )}
             </div>
 
             <h2 className="mt-3 text-xl font-bold tracking-tight text-walco-navy-900 sm:text-2xl">
@@ -262,28 +474,54 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
             </p>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+          {/* Actions: Copy WhatsApp, Export PDF, Interactive HTML */}
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={!result.isValid}
               onClick={() => void handleCopyProposal()}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-3 text-xs font-bold shadow-sm transition-all sm:text-sm ${
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-bold shadow-sm transition-all sm:text-sm ${
                 copied
                   ? 'bg-emerald-600 text-white'
-                  : 'bg-walco-navy-900 text-white hover:bg-walco-navy-800'
-              } disabled:opacity-50`}
+                  : 'border border-slate-300 bg-white text-walco-navy-900 hover:border-walco-navy-900 hover:bg-walco-surface'
+              } disabled:cursor-not-allowed disabled:opacity-50`}
             >
               {copied ? (
                 <>
                   <Check className="h-4 w-4 text-emerald-200" />
-                  <span>Resumo Copiado!</span>
+                  <span>Copiado!</span>
                 </>
               ) : (
                 <>
-                  <Copy className="h-4 w-4 text-walco-green-400" />
-                  <span>Copiar Resumo da Proposta</span>
+                  <Copy className="h-4 w-4 text-walco-green-600" />
+                  <span>Copiar Resumo</span>
                 </>
               )}
+            </button>
+
+            <button
+              type="button"
+              disabled={!result.isValid || exportingPdf}
+              onClick={() => void handleExportPdf()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-walco-navy-900 px-3.5 py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-walco-navy-800 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
+            >
+              {exportingPdf ? (
+                <Loader2 className="h-4 w-4 animate-spin text-walco-green-400" />
+              ) : (
+                <FileDown className="h-4 w-4 text-walco-green-400" />
+              )}
+              <span>Exportar PDF</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!result.isValid}
+              onClick={handleExportInteractiveHtml}
+              title="Gera um arquivo HTML único com gráfico interativo para enviar ao cliente ou abrir offline"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600/35 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-900 transition-colors hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
+            >
+              <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
+              <span>Relatório Interativo (.html)</span>
             </button>
           </div>
         </div>
@@ -312,11 +550,22 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
         {/* Inputs Panel */}
         <section className="xl:col-span-4">
           <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm sm:p-6">
-            <div className="flex items-center gap-2 border-b border-slate-100 pb-3.5">
-              <SlidersHorizontal className="h-4 w-4 text-walco-green-600" />
-              <h3 className="text-sm font-bold tracking-wider text-walco-navy-900 uppercase">
-                Parâmetros da Usina
-              </h3>
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="h-4 w-4 text-walco-green-600" />
+                <h3 className="text-sm font-bold tracking-wider text-walco-navy-900 uppercase">
+                  Parâmetros da Usina
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={handleResetAll}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 transition-colors hover:bg-slate-100 hover:text-walco-navy-900"
+                title="Limpar parâmetros da simulação atual"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Limpar</span>
+              </button>
             </div>
 
             <div className="mt-4 space-y-4">
@@ -333,10 +582,11 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
                     id="solar-dc-kwp"
                     type="number"
                     step="0.01"
-                    min="0.1"
+                    min="0"
+                    placeholder="Ex.: 100.1 (ou use Parâmetros Avançados)"
                     value={dcPowerRaw}
                     onChange={(e) => setDcPowerRaw(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pr-14 pl-3.5 text-sm font-semibold text-walco-navy-900 focus:border-walco-navy-600 focus:ring-2 focus:ring-walco-navy-600/15 focus:outline-none"
+                    className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pr-14 pl-3.5 text-sm font-semibold text-walco-navy-900 placeholder:font-normal placeholder:text-slate-400 focus:border-walco-navy-600 focus:ring-2 focus:ring-walco-navy-600/15 focus:outline-none"
                   />
                   <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs font-bold text-slate-400">
                     kWp
@@ -357,10 +607,11 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
                     id="solar-ac-kw"
                     type="number"
                     step="0.1"
-                    min="0.1"
+                    min="0"
+                    placeholder="Ex.: 75"
                     value={acPowerRaw}
                     onChange={(e) => setAcPowerRaw(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pr-14 pl-3.5 text-sm font-semibold text-walco-navy-900 focus:border-walco-navy-600 focus:ring-2 focus:ring-walco-navy-600/15 focus:outline-none"
+                    className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pr-14 pl-3.5 text-sm font-semibold text-walco-navy-900 placeholder:font-normal placeholder:text-slate-400 focus:border-walco-navy-600 focus:ring-2 focus:ring-walco-navy-600/15 focus:outline-none"
                   />
                   <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs font-bold text-slate-400">
                     kW
@@ -369,6 +620,133 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
                 <p className="mt-1 text-[11px] text-walco-graphite-600">
                   Limite Lei 14.300: até 75 kW = Microgeração • acima de 75 kW = Minigeração.
                 </p>
+              </div>
+
+              {/* Collapsible New Section: Parâmetros Avançados (Equipment Breakdown) */}
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-walco-surface/70">
+                <button
+                  type="button"
+                  aria-expanded={equipmentOpen}
+                  onClick={() => setEquipmentOpen((prev) => !prev)}
+                  className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-bold tracking-wider text-walco-navy-900 uppercase transition-colors hover:bg-walco-surface"
+                >
+                  <div>
+                    <span>Parâmetros Avançados</span>
+                    <span className="mt-0.5 block text-[10px] font-medium tracking-normal text-walco-graphite-600 normal-case">
+                      Calcular por potência e quantidade de módulos/inversores
+                    </span>
+                  </div>
+                  <ChevronDown
+                    className={`h-4 w-4 shrink-0 text-walco-green-600 transition-transform duration-200 ${
+                      equipmentOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {equipmentOpen && (
+                  <div className="space-y-3 border-t border-slate-200 bg-white p-4">
+                    <div className="grid grid-cols-2 items-end gap-3">
+                      <div>
+                        <label
+                          htmlFor="solar-module-wp"
+                          className="block text-[11px] font-semibold text-walco-navy-900"
+                        >
+                          Potência Módulo (Wp)
+                        </label>
+                        <input
+                          id="solar-module-wp"
+                          type="number"
+                          step="1"
+                          min="1"
+                          placeholder="Ex.: 585"
+                          value={modulePowerWpRaw}
+                          onChange={(e) => syncModuleEquipment(e.target.value, moduleQuantityRaw)}
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-walco-navy-900 placeholder:font-normal placeholder:text-slate-400 focus:border-walco-navy-600 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="solar-module-qty"
+                          className="block text-[11px] font-semibold text-walco-navy-900"
+                        >
+                          Qtd. de Módulos
+                        </label>
+                        <input
+                          id="solar-module-qty"
+                          type="number"
+                          step="1"
+                          min="1"
+                          placeholder="Ex.: 12"
+                          value={moduleQuantityRaw}
+                          onChange={(e) => syncModuleEquipment(modulePowerWpRaw, e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-walco-navy-900 placeholder:font-normal placeholder:text-slate-400 focus:border-walco-navy-600 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 items-end gap-3">
+                      <div>
+                        <label
+                          htmlFor="solar-inv-unit-kw"
+                          className="block text-[11px] font-semibold text-walco-navy-900"
+                        >
+                          Potência Inversor (kW)
+                        </label>
+                        <input
+                          id="solar-inv-unit-kw"
+                          type="number"
+                          step="0.1"
+                          min="0.1"
+                          placeholder="Ex.: 6"
+                          value={inverterUnitKwRaw}
+                          onChange={(e) =>
+                            syncInverterEquipment(e.target.value, inverterQuantityRaw)
+                          }
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-walco-navy-900 placeholder:font-normal placeholder:text-slate-400 focus:border-walco-navy-600 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="solar-inv-qty"
+                          className="block text-[11px] font-semibold text-walco-navy-900"
+                        >
+                          Qtd. de Inversores
+                        </label>
+                        <input
+                          id="solar-inv-qty"
+                          type="number"
+                          step="1"
+                          min="1"
+                          placeholder="1"
+                          value={inverterQuantityRaw}
+                          onChange={(e) =>
+                            syncInverterEquipment(inverterUnitKwRaw, e.target.value)
+                          }
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-walco-navy-900 placeholder:font-normal placeholder:text-slate-400 focus:border-walco-navy-600 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {(equipmentTotals.totalDcKwp !== null || equipmentTotals.totalAcKw !== null) && (
+                      <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-900">
+                        {equipmentTotals.totalDcKwp !== null && (
+                          <div>
+                            Total Módulos:{' '}
+                            <strong>{formatNumber(equipmentTotals.totalDcKwp, 2)} kWp</strong>
+                          </div>
+                        )}
+                        {equipmentTotals.totalAcKw !== null && (
+                          <div>
+                            Total Inversores:{' '}
+                            <strong>{formatNumber(equipmentTotals.totalAcKw, 2)} kW</strong>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* City Selector */}
@@ -426,79 +804,65 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
                 </div>
               )}
 
-              {/* Expandable Accordion: Advanced Parameters */}
-              <div className="overflow-hidden rounded-xl border border-slate-200 bg-walco-surface/70">
-                <button
-                  type="button"
-                  aria-expanded={advancedOpen}
-                  onClick={() => setAdvancedOpen((prev) => !prev)}
-                  className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-bold tracking-wider text-walco-navy-900 uppercase transition-colors hover:bg-walco-surface"
-                >
-                  <span>Parâmetros Avançados</span>
-                  <ChevronDown
-                    className={`h-4 w-4 text-walco-green-600 transition-transform duration-200 ${
-                      advancedOpen ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
+              {/* Open by default: Performance Ratio & Average Energy Tariff */}
+              <div className="space-y-4 rounded-xl border border-slate-200 bg-walco-surface/60 p-4">
+                <div className="text-xs font-bold tracking-wider text-walco-navy-900 uppercase">
+                  Desempenho e Tarifa
+                </div>
 
-                {advancedOpen && (
-                  <div className="space-y-4 border-t border-slate-200 bg-white p-4">
-                    {/* PR Slider */}
-                    <div>
-                      <div className="flex items-center justify-between text-xs">
-                        <label htmlFor="solar-pr-slider" className="font-semibold text-walco-navy-900">
-                          Fator de Desempenho (PR Base)
-                        </label>
-                        <span className="rounded bg-walco-navy-900 px-2 py-0.5 font-mono font-bold text-walco-green-400">
-                          {formatNumber(prPercent, 1)}%
-                        </span>
-                      </div>
-                      <input
-                        id="solar-pr-slider"
-                        type="range"
-                        min={70}
-                        max={85}
-                        step={0.5}
-                        value={prPercent}
-                        onChange={(e) => setPrPercent(Number(e.target.value))}
-                        className="mt-2 h-2 w-full cursor-pointer accent-walco-green-600"
-                      />
-                      <div className="mt-1 flex justify-between text-[10px] font-medium text-slate-400">
-                        <span>70%</span>
-                        <span>Padrão: 79%</span>
-                        <span>85%</span>
-                      </div>
-                    </div>
-
-                    {/* Tariff Input */}
-                    <div>
-                      <label
-                        htmlFor="solar-tariff"
-                        className="block text-xs font-semibold text-walco-navy-900"
-                      >
-                        Tarifa Média de Energia (R$/kWh)
-                      </label>
-                      <div className="relative mt-1.5">
-                        <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-xs font-bold text-slate-400">
-                          R$
-                        </span>
-                        <input
-                          id="solar-tariff"
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          value={tariffRaw}
-                          onChange={(e) => setTariffRaw(e.target.value)}
-                          className="w-full rounded-lg border border-slate-300 bg-white py-2 pr-14 pl-9 text-sm font-semibold text-walco-navy-900 focus:border-walco-navy-600 focus:outline-none"
-                        />
-                        <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-slate-400">
-                          /kWh
-                        </span>
-                      </div>
-                    </div>
+                {/* PR Slider */}
+                <div>
+                  <div className="flex items-center justify-between text-xs">
+                    <label htmlFor="solar-pr-slider" className="font-semibold text-walco-navy-900">
+                      Fator de Desempenho (PR Base)
+                    </label>
+                    <span className="rounded bg-walco-navy-900 px-2 py-0.5 font-mono font-bold text-walco-green-400">
+                      {formatNumber(prPercent, 1)}%
+                    </span>
                   </div>
-                )}
+                  <input
+                    id="solar-pr-slider"
+                    type="range"
+                    min={70}
+                    max={85}
+                    step={0.5}
+                    value={prPercent}
+                    onChange={(e) => setPrPercent(Number(e.target.value))}
+                    className="mt-2 h-2 w-full cursor-pointer accent-walco-green-600"
+                  />
+                  <div className="mt-1 flex justify-between text-[10px] font-medium text-slate-400">
+                    <span>70%</span>
+                    <span>Padrão: 79%</span>
+                    <span>85%</span>
+                  </div>
+                </div>
+
+                {/* Tariff Input (Default 1,10) */}
+                <div>
+                  <label
+                    htmlFor="solar-tariff"
+                    className="block text-xs font-semibold text-walco-navy-900"
+                  >
+                    Tarifa Média de Energia (R$/kWh)
+                  </label>
+                  <div className="relative mt-1.5">
+                    <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-xs font-bold text-slate-400">
+                      R$
+                    </span>
+                    <input
+                      id="solar-tariff"
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={tariffRaw}
+                      onChange={(e) => setTariffRaw(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white py-2 pr-14 pl-9 text-sm font-semibold text-walco-navy-900 focus:border-walco-navy-600 focus:outline-none"
+                    />
+                    <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-slate-400">
+                      /kWh
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -513,7 +877,7 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
           >
             {/* Card 1: Monthly Generation */}
             <div className="relative overflow-hidden rounded-2xl border border-walco-navy-800 bg-walco-navy-950 p-5 text-white shadow-sm">
-              <div className="h-1 w-full bg-gradient-to-r from-walco-navy-600 to-walco-green-400 absolute top-0 left-0" />
+              <div className="absolute top-0 left-0 h-1 w-full bg-gradient-to-r from-walco-navy-600 to-walco-green-400" />
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold tracking-wider text-walco-green-400 uppercase">
                   Geração Média Mensal
@@ -522,11 +886,21 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
               </div>
               <div className="mt-2 font-display text-3xl font-extrabold text-white">
                 {result.isValid ? `${formatNumber(result.monthlyKwh, 0)} kWh` : '—'}
-                <span className="ml-1 text-sm font-medium text-slate-300">/mês</span>
+                {result.isValid && (
+                  <span className="ml-1 text-sm font-medium text-slate-300">/mês</span>
+                )}
               </div>
               <p className="mt-2 text-xs text-slate-300">
-                PR Líquido Final: <strong className="text-white">{formatNumber(result.netPrPercent, 2)}%</strong>{' '}
-                (Base {formatNumber(prPercent, 1)}% − {formatNumber(result.clippingLossPercent, 1)}% clipping)
+                {result.isValid ? (
+                  <>
+                    PR Líquido Final:{' '}
+                    <strong className="text-white">{formatNumber(result.netPrPercent, 2)}%</strong>{' '}
+                    (Base {formatNumber(prPercent, 1)}% −{' '}
+                    {formatNumber(result.clippingLossPercent, 1)}% clipping)
+                  </>
+                ) : (
+                  'Informe a potência dos módulos e do inversor para calcular.'
+                )}
               </p>
             </div>
 
@@ -540,7 +914,9 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
               </div>
               <div className="mt-2 font-display text-2xl font-extrabold text-walco-navy-900">
                 {result.isValid ? `${formatNumber(result.dailyKwh, 1)} kWh` : '—'}
-                <span className="ml-1 text-xs font-semibold text-walco-graphite-600">/dia</span>
+                {result.isValid && (
+                  <span className="ml-1 text-xs font-semibold text-walco-graphite-600">/dia</span>
+                )}
               </div>
               <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-2 text-xs">
                 <span className="text-walco-graphite-600">Total anual (365 dias):</span>
@@ -556,25 +932,33 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
                 <span className="text-[11px] font-bold tracking-wider text-walco-graphite-600 uppercase">
                   Overload CC/CA
                 </span>
-                <span
-                  data-testid="overload-status-badge"
-                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
-                    OVERLOAD_BADGE_STYLES[result.overloadStatus]
-                  }`}
-                >
-                  <Gauge className="h-3 w-3" />
-                  <span>{result.overloadStatusLabel}</span>
-                </span>
+                {result.isValid && (
+                  <span
+                    data-testid="overload-status-badge"
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                      OVERLOAD_BADGE_STYLES[result.overloadStatus]
+                    }`}
+                  >
+                    <Gauge className="h-3 w-3" />
+                    <span>{result.overloadStatusLabel}</span>
+                  </span>
+                )}
               </div>
               <div className="mt-2 font-display text-2xl font-extrabold text-walco-navy-900">
                 {result.isValid ? `${formatNumber(result.overloadPercent, 1)}%` : '—'}
               </div>
               <p className="mt-2 text-xs text-walco-graphite-600">
-                Perda adicional por clipping:{' '}
-                <strong className="text-walco-navy-900">
-                  {formatNumber(result.clippingLossPercent, 1)}%
-                </strong>{' '}
-                • {OVERLOAD_STATUS_META[result.overloadStatus].description}
+                {result.isValid ? (
+                  <>
+                    Perda adicional por clipping:{' '}
+                    <strong className="text-walco-navy-900">
+                      {formatNumber(result.clippingLossPercent, 1)}%
+                    </strong>{' '}
+                    • {OVERLOAD_STATUS_META[result.overloadStatus].description}
+                  </>
+                ) : (
+                  'Calculado automaticamente a partir da relação CC (kWp) / CA (kW).'
+                )}
               </p>
             </div>
 
@@ -588,7 +972,9 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
               </div>
               <div className="mt-2 font-display text-2xl font-extrabold text-emerald-700">
                 {result.isValid ? formatCurrency(result.monthlySavingsBrl) : '—'}
-                <span className="ml-1 text-xs font-semibold text-walco-graphite-600">/mês</span>
+                {result.isValid && (
+                  <span className="ml-1 text-xs font-semibold text-walco-graphite-600">/mês</span>
+                )}
               </div>
               <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-2 text-xs">
                 <span className="text-walco-graphite-600">
@@ -614,10 +1000,25 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
                 </p>
               </div>
             </div>
-            <SolarSeasonalityChart
-              data={result.monthlySeries}
-              averageMonthlyKwh={result.monthlyKwh}
-            />
+
+            {result.isValid ? (
+              <SolarSeasonalityChart
+                data={result.monthlySeries}
+                averageMonthlyKwh={result.monthlyKwh}
+              />
+            ) : (
+              <div className="flex h-64 flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-walco-surface/60 px-6 text-center">
+                <BarChart3 className="h-8 w-8 text-slate-400" />
+                <p className="mt-3 text-sm font-semibold text-walco-navy-900">
+                  Preencha a potência dos módulos e do inversor para visualizar a estimativa
+                </p>
+                <p className="mt-1 max-w-md text-xs text-walco-graphite-600">
+                  Você pode digitar os totais diretamente em kWp e kW ou expandir{' '}
+                  <strong>Parâmetros Avançados</strong> para calcular pela quantidade de módulos e
+                  inversores.
+                </p>
+              </div>
+            )}
           </section>
         </div>
       </div>
@@ -712,9 +1113,7 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
         <div className="mt-4">
           {historyLoadError && (
             <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
-              Para salvar e listar simulações no banco, execute a migration{' '}
-              <code className="font-mono">supabase/migrations/003_solar_calculator_module.sql</code>{' '}
-              no SQL Editor do Supabase ({historyLoadError}).
+              Erro ao consultar histórico no banco: {historyLoadError}
             </div>
           )}
           {loadingList ? (
