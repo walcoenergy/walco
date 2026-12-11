@@ -79,7 +79,7 @@ async function loadImageDataUrl(url: string): Promise<{ dataUrl: string; ratio: 
 /**
  * Renderiza o gráfico de sazonalidade mensal em canvas 3x DPI para inclusão nítida no PDF.
  */
-function renderSeasonalityChartDataUrl(
+export function renderSeasonalityChartDataUrl(
   series: MonthlyGenerationPoint[],
   averageMonthlyKwh: number
 ): string {

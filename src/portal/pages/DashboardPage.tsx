@@ -1,6 +1,7 @@
 import {
   ArrowRight,
   Blocks,
+  FileText,
   LayoutDashboard,
   ShieldCheck,
   Sun,
@@ -106,6 +107,8 @@ export function DashboardPage() {
                         <Users className="h-5 w-5" />
                       ) : mod.slug === 'calculadora-solar' ? (
                         <Sun className="h-5 w-5" />
+                      ) : mod.slug === 'propostas' ? (
+                        <FileText className="h-5 w-5" />
                       ) : (
                         <LayoutDashboard className="h-5 w-5" />
                       )}
@@ -135,7 +138,8 @@ export function DashboardPage() {
                 <Blocks className="h-5 w-5" />
               </div>
               <h4 className="mt-4 text-base font-bold text-walco-navy-900">
-                Aplicação Modular ({customModulesCount} ativa)
+                Aplicação Modular ({customModulesCount}{' '}
+                {customModulesCount === 1 ? 'ativa' : 'ativas'})
               </h4>
               <p className="mt-1.5 text-sm leading-relaxed text-walco-graphite-600">
                 Estrutura de autenticação e permissões preparada para acoplar a próxima aplicação da

@@ -1,4 +1,5 @@
 import type { PortalModuleDefinition } from '../types/auth';
+import { CommercialProposalModule } from './proposals/CommercialProposalModule';
 import { SolarCalculatorModule } from './solar-calculator/SolarCalculatorModule';
 
 /**
@@ -26,6 +27,18 @@ export const PORTAL_MODULES: PortalModuleDefinition[] = [
     requiresExplicitGrant: true,
     routeHash: '#/modulo/calculadora-solar',
     component: SolarCalculatorModule,
+  },
+  {
+    slug: 'propostas',
+    title: 'Propostas Comerciais',
+    shortTitle: 'Propostas',
+    description:
+      'Emissão, histórico e geração de PDF executivo de propostas comerciais e técnicas da Walco.',
+    icon: 'file-text',
+    allowedRoles: ['admin', 'operador'],
+    requiresExplicitGrant: true,
+    routeHash: '#/modulo/propostas',
+    component: CommercialProposalModule,
   },
   {
     slug: 'usuarios',
