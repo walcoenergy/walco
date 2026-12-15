@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import { COMPANY_CONFIG } from '../../../config/company';
+import { SOLAR_ORIENTATIONS } from './solarCities';
 import {
   formatEquipmentSummary,
   type MonthlyGenerationPoint,
@@ -130,9 +131,9 @@ export function renderSeasonalityChartDataUrl(
   ctx.textAlign = 'left';
   ctx.font = '600 22px Inter, Arial, sans-serif';
   const legends = [
-    { color: '#10B981', label: 'Período seco (+10% a +14%)' },
-    { color: '#004B9B', label: 'Transição' },
-    { color: '#0A2A5E', label: 'Período chuvoso (-10% a -12%)' },
+    { color: '#10B981', label: 'Acima da média (≥ +6%)' },
+    { color: '#004B9B', label: 'Próximo à média' },
+    { color: '#0A2A5E', label: 'Abaixo da média (≤ -6%)' },
   ];
   let lx = padLeft;
   for (const leg of legends) {
@@ -270,11 +271,14 @@ export async function exportSolarProposalPdf(params: SolarReportExportParams): P
   doc.setTextColor(75, 85, 99);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
+  const orientLabel =
+    SOLAR_ORIENTATIONS.find((o) => o.key === input.orientation)?.label ?? 'Norte (0°)';
+  const tiltSuffix = input.tiltDegrees !== undefined ? ` • Incl. ${input.tiltDegrees}°` : '';
   const metaParts = [
     clientName?.trim() ? `Cliente: ${clientName.trim()}` : '',
-    `Localização: ${cityLabel} (HSP ${fmtNum(input.hsp, 2)} kWh/m²/dia)`,
+    `${cityLabel} (HSP ${fmtNum(input.hsp, 2)}) • ${orientLabel}${tiltSuffix}`,
   ].filter(Boolean);
-  doc.text(metaParts.join('   •   '), marginX, y);
+  doc.text(metaParts.join('  •  '), marginX, y);
 
   // 3. Four KPI Highlight Cards (2x2)
   y += 5;
@@ -567,7 +571,7 @@ export function exportInteractiveSolarHtml(params: SolarReportExportParams): voi
           <h1 style="margin:0;font-size:22px;color:var(--navy-900);">${escapeHtml(titleText)}</h1>
           <p style="margin:6px 0 0;font-size:13px;color:var(--muted);">
             ${clientName?.trim() ? `Cliente: <strong>${escapeHtml(clientName.trim())}</strong> • ` : ''}
-            Localização: <strong>${escapeHtml(cityLabel)}</strong> (HSP ${fmtNum(input.hsp, 2)} kWh/m²/dia) • Emitido em ${escapeHtml(dateStr)}
+            Localização: <strong>${escapeHtml(cityLabel)}</strong> (HSP ${fmtNum(input.hsp, 2)} kWh/m²/dia) • ${escapeHtml(result.dataSourceLabel)} • Emitido em ${escapeHtml(dateStr)}
           </p>
           ${equipmentStr ? `<p style="margin:6px 0 0;font-size:13px;color:var(--navy-900);"><strong>Equipamentos:</strong> ${escapeHtml(equipmentStr)}</p>` : ''}
         </div>

@@ -1,3 +1,5 @@
+import type { SolarOrientation } from '../solar-calculator/solarCities';
+
 export type ProposalCategory =
   | 'servicos_eletricos'
   | 'solar_bess'
@@ -9,11 +11,31 @@ export type ProposalStatus = 'rascunho' | 'enviada' | 'aprovada' | 'revisao' | '
 
 export type ProposalPricingMode = 'grouped' | 'itemized';
 
-export type ProposalCoverTheme = 'hero-engenharia' | 'bess-solar' | 'engenharia-infra';
+export type ProposalCoverTheme =
+  | 'bess-solar'
+  | 'solar-usina'
+  | 'solar-telhado'
+  | 'rsd-emergencia'
+  | 'rsd-controlbox'
+  | 'rsd-arranjo'
+  | 'hero-engenharia'
+  | 'engenharia-qgbt'
+  | 'servicos-instalacao'
+  | 'engenharia-projeto'
+  | 'projetos-termografia'
+  | 'projetos-memorial'
+  | 'engenharia-infra'
+  | 'infra-subestacao'
+  | 'infra-eletrocalhas';
 
 export type ProposalDiscountType = 'brl' | 'percent';
 
-export type ProposalTemplateKey = 'servicos_rsd' | 'solar_bess' | 'projetos_laudos';
+export type ProposalTemplateKey =
+  | 'servicos_eletricos'
+  | 'adequacao_rsd'
+  | 'solar_bess'
+  | 'projetos_laudos'
+  | 'infraestrutura';
 
 export interface ProposalClientInfo {
   name: string;
@@ -79,8 +101,12 @@ export interface ProposalVisualOptions {
 export interface ProposalSolarAttachment {
   simulationId: string;
   projectName: string;
+  cityKey?: string;
   cityLabel: string;
   hsp: number;
+  orientation?: SolarOrientation;
+  tiltDegrees?: number;
+  dataSourceLabel?: string;
   dcPowerKwp: number;
   acPowerKw: number;
   modulePowerWp: number | null;

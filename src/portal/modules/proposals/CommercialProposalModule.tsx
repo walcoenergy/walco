@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
+  AlertCircle,
   ArrowDown,
   ArrowUp,
+  Calculator,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Download,
   FilePlus2,
   FileText,
+  FileUp,
   FolderOpen,
   Layers,
   Loader2,
@@ -16,17 +20,41 @@ import {
   RotateCcw,
   Save,
   Search,
+  Settings2,
   Sparkles,
   Sun,
   Trash2,
-  AlertCircle,
+  X,
+  Zap,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
+  CUSTOM_CITY_KEY,
+  findBestMatchingCityKey,
+  SOLAR_CITIES,
+  SOLAR_ORIENTATIONS,
+  type SolarOrientation,
+} from '../solar-calculator/solarCities';
+import { calculateSolarEstimate } from '../solar-calculator/solarMath';
+import {
   listSolarSimulations,
+  saveSolarSimulation,
   type SolarSimulationRecord,
 } from '../solar-calculator/solarSimulationsService';
+import { parseEnergyBillFile, type ParsedEnergyBill } from './billParserService';
+import {
+  calculateAutoSolarBudget,
+  CONNECTION_PHASE_LABELS,
+  type ConnectionPhase,
+} from './proposalAutoSizing';
 import { exportCommercialProposalPdf } from './proposalPdfExporter';
+import {
+  DEFAULT_SOLAR_PRICING_CONFIG,
+  loadSolarPricingConfig,
+  readLocalSolarPricingConfig,
+  saveSolarPricingConfig,
+  type SolarPricingConfig,
+} from './proposalPricingService';
 import {
   deleteCommercialProposal,
   duplicateCommercialProposal,
@@ -38,10 +66,11 @@ import {
 import {
   buildProposalWhatsappSummary,
   computeProposalTotals,
-  COVER_THEME_OPTIONS,
   createProposalFromTemplate,
   formatCurrencyBrl,
   formatIsoDateBr,
+  getCoverThemesForCategory,
+  getDefaultCoverThemeForCategory,
   numberToBrlWords,
   PROPOSAL_CATEGORY_LABELS,
   PROPOSAL_STATUS_CLASSES,
@@ -58,19 +87,39 @@ import type {
 
 const DRAFT_STORAGE_KEY = 'walco_commercial_proposal_draft_v1';
 
+const QUICK_TEMPLATE_BUTTONS: Array<{ key: ProposalTemplateKey; label: string }> = [
+  { key: 'servicos_eletricos', label: 'Serviços Elétricos' },
+  { key: 'adequacao_rsd', label: 'Adequação RSD' },
+  { key: 'solar_bess', label: 'Usina Solar FV / BESS' },
+  { key: 'projetos_laudos', label: 'Projetos Elétricos & Laudos' },
+  { key: 'infraestrutura', label: 'Infraestrutura & Subestações' },
+];
+
 function readInitialDraft(issuerName: string): ProposalDraft {
   try {
     const raw = window.sessionStorage.getItem(DRAFT_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as ProposalDraft;
       if (parsed && typeof parsed === 'object' && Array.isArray(parsed.scopeItems)) {
-        return parsed;
+        const category = parsed.category || 'adequacao_rsd';
+        const validKeys = getCoverThemesForCategory(category).map((c) => c.key);
+        const safeTheme = validKeys.includes(parsed.options?.coverTheme)
+          ? parsed.options.coverTheme
+          : getDefaultCoverThemeForCategory(category);
+        return {
+          ...parsed,
+          category,
+          options: {
+            ...parsed.options,
+            coverTheme: safeTheme,
+          },
+        };
       }
     }
   } catch {
     // Ignora falha de leitura no sessionStorage
   }
-  return createProposalFromTemplate('servicos_rsd', issuerName);
+  return createProposalFromTemplate('adequacao_rsd', issuerName);
 }
 
 function makeItemId(prefix: string): string {
@@ -111,10 +160,117 @@ export function CommercialProposalModule() {
   const [statusFilter, setStatusFilter] = useState<'all' | ProposalStatus>('all');
 
   const [solarSims, setSolarSims] = useState<SolarSimulationRecord[]>([]);
+  const [annexMode, setAnnexMode] = useState<'saved' | 'quick'>('quick');
+  const [quickDcKwp, setQuickDcKwp] = useState('');
+  const [quickAcKw, setQuickAcKw] = useState('');
+  const [quickCityKey, setQuickCityKey] = useState(SOLAR_CITIES[0].key);
+  const [quickCustomHsp, setQuickCustomHsp] = useState('5.15');
+  const [quickOrientation, setQuickOrientation] = useState<SolarOrientation>('norte');
+  const [quickTiltDegrees, setQuickTiltDegrees] = useState('15');
+  const [quickPrPercent, setQuickPrPercent] = useState('79');
+  const [quickTariffBrl, setQuickTariffBrl] = useState('1.10');
+  const [savingQuickAnnex, setSavingQuickAnnex] = useState(false);
+
+  // Assistente Inteligente Solar (Leitor de Fatura por IA + Orçamento Automático por Consumo)
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [autoConsumptionKwh, setAutoConsumptionKwh] = useState('');
+  const [autoPhase, setAutoPhase] = useState<ConnectionPhase>('bifasico');
+  const [autoSubtractAvailability, setAutoSubtractAvailability] = useState(true);
+  const [autoCityKey, setAutoCityKey] = useState(SOLAR_CITIES[0].key);
+  const [autoOrientation, setAutoOrientation] = useState<SolarOrientation>('norte');
+  const [autoTiltDegrees, setAutoTiltDegrees] = useState('15');
+  const [autoTariffBrl, setAutoTariffBrl] = useState('1.10');
+  const [applyingAutoBudget, setApplyingAutoBudget] = useState(false);
+
+  const [pricingConfig, setPricingConfig] = useState<SolarPricingConfig>(() =>
+    readLocalSolarPricingConfig()
+  );
+  const [pricingModalOpen, setPricingModalOpen] = useState(false);
+  const [pricingDraft, setPricingDraft] = useState<SolarPricingConfig>(() =>
+    readLocalSolarPricingConfig()
+  );
+  const [savingPricing, setSavingPricing] = useState(false);
+
+  const billFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [parsingBill, setParsingBill] = useState(false);
+  const [billParseError, setBillParseError] = useState<string | null>(null);
+  const [parsedBill, setParsedBill] = useState<ParsedEnergyBill | null>(null);
+
   const [saving, setSaving] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [busyRecordId, setBusyRecordId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    void loadSolarPricingConfig().then(({ config }) => {
+      setPricingConfig(config);
+      setPricingDraft(config);
+    });
+  }, []);
+
+  const quickHsp = useMemo(() => {
+    if (quickCityKey === CUSTOM_CITY_KEY) {
+      return Number(quickCustomHsp.replace(',', '.')) || 0;
+    }
+    return SOLAR_CITIES.find((c) => c.key === quickCityKey)?.hsp ?? SOLAR_CITIES[0].hsp;
+  }, [quickCityKey, quickCustomHsp]);
+
+  const quickCityLabel = useMemo(() => {
+    if (quickCityKey === CUSTOM_CITY_KEY) {
+      return `Personalizado (${quickHsp.toFixed(2).replace('.', ',')} HSP)`;
+    }
+    return SOLAR_CITIES.find((c) => c.key === quickCityKey)?.label ?? SOLAR_CITIES[0].label;
+  }, [quickCityKey, quickHsp]);
+
+  const quickSolarPreview = useMemo(() => {
+    return calculateSolarEstimate({
+      dcPowerKwp: Number(quickDcKwp.replace(',', '.')) || 0,
+      acPowerKw: Number(quickAcKw.replace(',', '.')) || 0,
+      hsp: quickHsp,
+      prPercent: Number(quickPrPercent.replace(',', '.')) || 79,
+      tariffBrl: Number(quickTariffBrl.replace(',', '.')) || 1.1,
+      cityKey: quickCityKey,
+      orientation: quickOrientation,
+      tiltDegrees: Number(quickTiltDegrees.replace(',', '.')) || 15,
+    });
+  }, [
+    quickDcKwp,
+    quickAcKw,
+    quickHsp,
+    quickPrPercent,
+    quickTariffBrl,
+    quickCityKey,
+    quickOrientation,
+    quickTiltDegrees,
+  ]);
+
+  const autoBudgetPreview = useMemo(() => {
+    return calculateAutoSolarBudget({
+      monthlyConsumptionKwh: Number(autoConsumptionKwh.replace(',', '.')) || 0,
+      connectionPhase: autoPhase,
+      subtractAvailabilityCost: autoSubtractAvailability,
+      cityKey: autoCityKey,
+      orientation: autoOrientation,
+      tiltDegrees: Number(autoTiltDegrees.replace(',', '.')) || 15,
+      prPercent: 79,
+      tariffBrl: Number(autoTariffBrl.replace(',', '.')) || 1.1,
+      pricing: pricingConfig,
+    });
+  }, [
+    autoConsumptionKwh,
+    autoPhase,
+    autoSubtractAvailability,
+    autoCityKey,
+    autoOrientation,
+    autoTiltDegrees,
+    autoTariffBrl,
+    pricingConfig,
+  ]);
+
+  const categoryCoverOptions = useMemo(
+    () => getCoverThemesForCategory(draft.category),
+    [draft.category]
+  );
 
   const totals = useMemo(() => computeProposalTotals(draft), [draft]);
   const amountInWords = useMemo(() => numberToBrlWords(totals.totalBrl), [totals.totalBrl]);
@@ -150,26 +306,39 @@ export function CommercialProposalModule() {
     });
   }, [history, historySearch, statusFilter]);
 
+  const handleCategoryChange = (nextCategory: ProposalCategory) => {
+    const validThemes = getCoverThemesForCategory(nextCategory).map((t) => t.key);
+    setDraft((prev) => ({
+      ...prev,
+      category: nextCategory,
+      options: {
+        ...prev.options,
+        coverTheme: validThemes.includes(prev.options.coverTheme)
+          ? prev.options.coverTheme
+          : getDefaultCoverThemeForCategory(nextCategory),
+      },
+    }));
+  };
+
   const handleApplyTemplate = (key: ProposalTemplateKey) => {
     const fresh = createProposalFromTemplate(
       key,
       profile?.full_name ?? draft.issuer.name,
       history.length + 1
     );
-    // Preserva cliente caso usuário já tenha digitado nome
     if (draft.client.name.trim() && !draft.id) {
       fresh.client = { ...draft.client };
     }
     setDraft(fresh);
     setToast({
       type: 'ok',
-      text: 'Modelo carregado. Preencha os dados do cliente, quantidades e valores.',
+      text: `Modelo "${PROPOSAL_CATEGORY_LABELS[fresh.category]}" carregado com capas exclusivas da categoria.`,
     });
   };
 
   const handleNewBlankProposal = () => {
     const fresh = createProposalFromTemplate(
-      'servicos_rsd',
+      'adequacao_rsd',
       profile?.full_name ?? '',
       history.length + 1
     );
@@ -247,6 +416,7 @@ export function CommercialProposalModule() {
       solarAttachment: {
         simulationId: sim.id,
         projectName: sim.project_name,
+        cityKey: sim.city_key,
         cityLabel: sim.city_label,
         hsp: Number(sim.hsp),
         dcPowerKwp: Number(sim.dc_power_kwp),
@@ -265,6 +435,172 @@ export function CommercialProposalModule() {
         regulatoryClass: sim.regulatory_class,
       },
     }));
+  };
+
+  const handleBillFileSelected = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setParsingBill(true);
+    setBillParseError(null);
+    const { data, error } = await parseEnergyBillFile(file);
+    setParsingBill(false);
+
+    if (error || !data) {
+      setBillParseError(error ?? 'Não foi possível ler a fatura.');
+      return;
+    }
+
+    setParsedBill(data);
+    const matchedCity = findBestMatchingCityKey(data.city, data.state);
+    setAutoCityKey(matchedCity);
+    setAutoPhase(data.connectionType);
+    if (data.averageMonthlyKwh > 0) {
+      setAutoConsumptionKwh(String(data.averageMonthlyKwh));
+    }
+    if (data.effectiveTariffBrl > 0) {
+      setAutoTariffBrl(data.effectiveTariffBrl.toFixed(2));
+    }
+    setToast({
+      type: 'ok',
+      text: `Fatura lida com IA (${data.utilityCompany || 'Concessionária'}): média ${data.averageMonthlyKwh} kWh/mês. Clique para aplicar à proposta!`,
+    });
+  };
+
+  const handleApplyAutoBudgetAndClient = async (applyBillClientFields: boolean) => {
+    if (!autoBudgetPreview.isValid) {
+      setToast({
+        type: 'err',
+        text: 'Informe o consumo médio em kWh/mês para gerar o orçamento automático.',
+      });
+      return;
+    }
+
+    setApplyingAutoBudget(true);
+    const baseSolar = createProposalFromTemplate(
+      'solar_bess',
+      profile?.full_name ?? draft.issuer.name,
+      history.length + 1
+    );
+
+    const nextClient = { ...draft.client };
+    if (applyBillClientFields && parsedBill) {
+      if (parsedBill.clientName) nextClient.name = parsedBill.clientName;
+      if (parsedBill.clientDocument) nextClient.document = parsedBill.clientDocument;
+      const addrParts = [
+        parsedBill.clientAddress,
+        parsedBill.city && parsedBill.state ? `${parsedBill.city}/${parsedBill.state}` : parsedBill.city,
+        parsedBill.consumerUnitCode ? `UC ${parsedBill.consumerUnitCode}` : '',
+      ].filter(Boolean);
+      if (addrParts.length > 0) nextClient.address = addrParts.join(' • ');
+    }
+
+    const projectLabel = nextClient.name.trim()
+      ? `${draft.id ? draft.proposalNumber : baseSolar.proposalNumber} — ${nextClient.name.trim()}`
+      : `Usina ${autoBudgetPreview.dcPowerKwp.toFixed(2).replace('.', ',')} kWp (${autoBudgetPreview.cityLabel})`;
+
+    let simulationId = `local-${Date.now()}`;
+    const tiltVal = Number(autoTiltDegrees.replace(',', '.')) || 15;
+    const tariffVal = Number(autoTariffBrl.replace(',', '.')) || 1.1;
+
+    if (profile?.id && canEdit) {
+      const { item, error } = await saveSolarSimulation({
+        previewMode: false,
+        userId: profile.id,
+        projectName: projectLabel,
+        clientName: nextClient.name.trim() || undefined,
+        cityKey: autoCityKey,
+        cityLabel: autoBudgetPreview.cityLabel,
+        isCustomHsp: false,
+        input: {
+          dcPowerKwp: autoBudgetPreview.dcPowerKwp,
+          acPowerKw: autoBudgetPreview.acPowerKw,
+          hsp: autoBudgetPreview.effectiveHsp,
+          prPercent: 79,
+          tariffBrl: tariffVal,
+          cityKey: autoCityKey,
+          orientation: autoOrientation,
+          tiltDegrees: tiltVal,
+        },
+        equipment: {
+          modulePowerWp: autoBudgetPreview.moduleWp,
+          moduleQuantity: autoBudgetPreview.moduleQuantity,
+          inverterUnitKw: autoBudgetPreview.inverterUnitKw,
+          inverterQuantity: autoBudgetPreview.inverterQuantity,
+        },
+        result: autoBudgetPreview.solarResult,
+      });
+
+      if (item && !error) {
+        simulationId = item.id;
+        void listSolarSimulations(false).then(({ data }) => setSolarSims(data));
+      }
+    }
+
+    const attachment = autoBudgetPreview.buildAutoSolarAttachment(projectLabel, simulationId);
+    const scopeItems = autoBudgetPreview.buildAutoScopeItems();
+    const investmentItems = autoBudgetPreview.buildAutoInvestmentItems();
+
+    setDraft((prev) => ({
+      ...baseSolar,
+      id: prev.id,
+      proposalNumber: prev.id ? prev.proposalNumber : baseSolar.proposalNumber,
+      issueDate: prev.issueDate || baseSolar.issueDate,
+      validUntil: prev.validUntil || baseSolar.validUntil,
+      status: prev.status,
+      client: nextClient,
+      title: `Sistema Fotovoltaico ${autoBudgetPreview.dcPowerKwp.toFixed(2).replace('.', ',')} kWp (${autoBudgetPreview.moduleQuantity} Módulos ${autoBudgetPreview.moduleWp} Wp)`,
+      execution: {
+        ...baseSolar.execution,
+        siteLocation: nextClient.address.trim() || baseSolar.execution.siteLocation,
+      },
+      scopeItems,
+      investmentItems,
+      pricingMode: 'grouped',
+      issuer: prev.issuer.name ? prev.issuer : baseSolar.issuer,
+      options: {
+        ...baseSolar.options,
+        includeSolarAttachment: true,
+        coverTheme: 'solar-telhado',
+      },
+      solarAttachment: attachment,
+    }));
+
+    setQuickDcKwp(String(autoBudgetPreview.dcPowerKwp));
+    setQuickAcKw(String(autoBudgetPreview.acPowerKw));
+    setQuickCityKey(autoCityKey);
+    setQuickOrientation(autoOrientation);
+    setQuickTiltDegrees(autoTiltDegrees);
+    setQuickTariffBrl(autoTariffBrl);
+
+    setApplyingAutoBudget(false);
+    setToast({
+      type: 'ok',
+      text: `Orçamento automático aplicado: ${autoBudgetPreview.moduleQuantity}×${autoBudgetPreview.moduleWp} Wp (${autoBudgetPreview.dcPowerKwp.toFixed(2)} kWp), inversor ${autoBudgetPreview.acPowerKw} kW e Anexo Técnico anexado!`,
+    });
+  };
+
+  const handleSavePricingConfig = async () => {
+    setSavingPricing(true);
+    const { config, savedRemote, error } = await saveSolarPricingConfig(profile?.id, pricingDraft);
+    setSavingPricing(false);
+    setPricingConfig(config);
+    setPricingDraft(config);
+    setPricingModalOpen(false);
+    if (error) {
+      setToast({
+        type: 'err',
+        text: `Tabela salva localmente, mas falhou ao sincronizar no Supabase: ${error}`,
+      });
+    } else {
+      setToast({
+        type: 'ok',
+        text: savedRemote
+          ? 'Tabela de preços atualizada e salva no Supabase.'
+          : 'Tabela de preços salva localmente.',
+      });
+    }
   };
 
   const handleSaveProposal = async () => {
@@ -311,7 +647,110 @@ export function CommercialProposalModule() {
     await loadHistory();
   };
 
+  const handleGenerateAndAttachQuickSolar = async () => {
+    const dc = Number(quickDcKwp.replace(',', '.'));
+    const ac = Number(quickAcKw.replace(',', '.'));
+    const pr = Number(quickPrPercent.replace(',', '.')) || 79;
+    const tariff = Number(quickTariffBrl.replace(',', '.')) || 1.1;
+    const tilt = Number(quickTiltDegrees.replace(',', '.')) || 15;
+
+    if (!Number.isFinite(dc) || dc <= 0 || !Number.isFinite(ac) || ac <= 0) {
+      setToast({
+        type: 'err',
+        text: 'Informe valores válidos maiores que zero para kWp dos Módulos e kW do Inversor.',
+      });
+      return;
+    }
+
+    const input = {
+      dcPowerKwp: dc,
+      acPowerKw: ac,
+      hsp: quickHsp,
+      prPercent: pr,
+      tariffBrl: tariff,
+      cityKey: quickCityKey,
+      orientation: quickOrientation,
+      tiltDegrees: tilt,
+    };
+    const result = calculateSolarEstimate(input);
+    const projectLabel = draft.client.name.trim()
+      ? `${draft.proposalNumber} — ${draft.client.name.trim()}`
+      : draft.title.trim() || draft.proposalNumber;
+
+    let simulationId = `local-${Date.now()}`;
+
+    if (profile?.id && canEdit) {
+      setSavingQuickAnnex(true);
+      const { item, error } = await saveSolarSimulation({
+        previewMode: false,
+        userId: profile.id,
+        projectName: projectLabel,
+        clientName: draft.client.name.trim() || undefined,
+        cityKey: quickCityKey,
+        cityLabel: quickCityLabel,
+        isCustomHsp: quickCityKey === CUSTOM_CITY_KEY,
+        input,
+        result,
+      });
+      setSavingQuickAnnex(false);
+
+      if (item && !error) {
+        simulationId = item.id;
+        void listSolarSimulations(false).then(({ data }) => setSolarSims(data));
+      }
+    }
+
+    setDraft((prev) => ({
+      ...prev,
+      options: { ...prev.options, includeSolarAttachment: true },
+      solarAttachment: {
+        simulationId,
+        projectName: projectLabel,
+        cityKey: quickCityKey,
+        cityLabel: quickCityLabel,
+        hsp: quickHsp,
+        orientation: quickOrientation,
+        tiltDegrees: tilt,
+        dataSourceLabel: result.dataSourceLabel,
+        dcPowerKwp: dc,
+        acPowerKw: ac,
+        modulePowerWp: null,
+        moduleQuantity: null,
+        inverterUnitKw: null,
+        inverterQuantity: null,
+        prPercent: pr,
+        tariffBrl: tariff,
+        dailyKwh: result.dailyKwh,
+        monthlyKwh: result.monthlyKwh,
+        annualKwh: result.annualKwh,
+        monthlySavingsBrl: result.monthlySavingsBrl,
+        annualSavingsBrl: result.annualSavingsBrl,
+        regulatoryClass: result.regulatoryClass,
+      },
+    }));
+
+    setToast({
+      type: 'ok',
+      text: `Anexo Técnico gerado (${dc.toFixed(2)} kWp / ${ac.toFixed(2)} kW) e anexado ao final da proposta!`,
+    });
+  };
+
   const handleExportPdf = async (targetDraft: ProposalDraft = draft) => {
+    const hasAnnex = Boolean(
+      targetDraft.options.includeSolarAttachment && targetDraft.solarAttachment
+    );
+    if (!hasAnnex) {
+      const proceed = window.confirm(
+        'Esta proposta ainda não possui o Anexo Técnico (Estimativa de Geração Solar).\n\nDeseja gerar o PDF mesmo assim sem o Anexo Técnico?\n(Clique em Cancelar para preencher ou selecionar os dados de kWp/kW antes.)'
+      );
+      if (!proceed) {
+        document
+          .getElementById('annex-tecnico-card')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+    }
+
     setExportingPdf(true);
     setToast(null);
     try {
@@ -374,7 +813,10 @@ export function CommercialProposalModule() {
     await loadHistory();
   };
 
-  const handleStatusChangeRecord = async (record: SavedCommercialProposal, nextStatus: ProposalStatus) => {
+  const handleStatusChangeRecord = async (
+    record: SavedCommercialProposal,
+    nextStatus: ProposalStatus
+  ) => {
     if (!canEdit) return;
     setBusyRecordId(record.id);
     const { error } = await updateProposalStatus(record.id, nextStatus);
@@ -493,34 +935,355 @@ export function CommercialProposalModule() {
           </div>
         </div>
 
-        {/* Modelos Rápidos */}
+        {/* 5 Modelos Rápidos com Capas Contextuais */}
         <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
           <span className="inline-flex items-center gap-1 text-[11px] font-bold tracking-wider text-walco-graphite-600 uppercase">
             <Sparkles className="h-3.5 w-3.5 text-walco-green-600" />
             <span>Modelos Prontos:</span>
           </span>
-          <button
-            type="button"
-            onClick={() => handleApplyTemplate('servicos_rsd')}
-            className="rounded-full border border-slate-300 bg-walco-surface px-3 py-1 text-xs font-semibold text-walco-navy-900 transition-colors hover:border-walco-green-500 hover:bg-walco-green-500/10"
-          >
-            Serviços Elétricos / Adequação RSD
-          </button>
-          <button
-            type="button"
-            onClick={() => handleApplyTemplate('solar_bess')}
-            className="rounded-full border border-slate-300 bg-walco-surface px-3 py-1 text-xs font-semibold text-walco-navy-900 transition-colors hover:border-walco-green-500 hover:bg-walco-green-500/10"
-          >
-            Usina Solar Fotovoltaica / BESS
-          </button>
-          <button
-            type="button"
-            onClick={() => handleApplyTemplate('projetos_laudos')}
-            className="rounded-full border border-slate-300 bg-walco-surface px-3 py-1 text-xs font-semibold text-walco-navy-900 transition-colors hover:border-walco-green-500 hover:bg-walco-green-500/10"
-          >
-            Projetos Elétricos & Laudos
-          </button>
+          {QUICK_TEMPLATE_BUTTONS.map((btn) => {
+            const active = draft.category === btn.key;
+            return (
+              <button
+                key={btn.key}
+                type="button"
+                onClick={() => handleApplyTemplate(btn.key)}
+                className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                  active
+                    ? 'border-walco-green-500 bg-walco-navy-900 text-white'
+                    : 'border-slate-300 bg-walco-surface text-walco-navy-900 hover:border-walco-green-500 hover:bg-walco-green-500/10'
+                }`}
+              >
+                {btn.label}
+              </button>
+            );
+          })}
         </div>
+      </section>
+
+      {/* Assistente Inteligente Solar (Retrátil — IA para Fatura + Orçamento Automático por kWh) */}
+      <section className="overflow-hidden rounded-2xl border border-walco-navy-900/15 bg-white shadow-sm">
+        <button
+          type="button"
+          onClick={() => setAssistantOpen((v) => !v)}
+          className="flex w-full items-center justify-between gap-3 bg-gradient-to-r from-walco-navy-950 via-walco-navy-900 to-walco-navy-800 px-5 py-3.5 text-left text-white transition-colors hover:from-walco-navy-900"
+        >
+          <div className="flex items-center gap-3">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-walco-green-500/15 text-walco-green-400">
+              <Zap className="h-4 w-4" />
+            </span>
+            <div>
+              <div className="text-xs font-bold tracking-wide text-white sm:text-sm">
+                Assistente Inteligente Solar — Leitura de Fatura (IA) &amp; Orçamento Automático
+              </div>
+              <div className="text-[11px] text-slate-300">
+                Anexe a conta de energia em PDF/foto ou informe o consumo em kWh/mês para
+                dimensionar, precificar e anexar a estimativa solar em 1 clique.
+              </div>
+            </div>
+          </div>
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-walco-green-400">
+            <span>{assistantOpen ? 'Recolher' : 'Abrir Assistente'}</span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 transition-transform ${assistantOpen ? 'rotate-180' : ''}`}
+            />
+          </span>
+        </button>
+
+        {assistantOpen && (
+          <div className="grid grid-cols-1 gap-6 p-5 lg:grid-cols-12 sm:p-6">
+            {/* Coluna 1: Upload Fatura por IA */}
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-walco-surface p-4 lg:col-span-5">
+              <div className="flex items-center justify-between">
+                <h4 className="flex items-center gap-1.5 text-xs font-bold text-walco-navy-900 uppercase">
+                  <FileUp className="h-4 w-4 text-walco-green-600" />
+                  <span>1. Importar Fatura de Energia (IA)</span>
+                </h4>
+                <span className="rounded-full bg-walco-navy-900 px-2 py-0.5 text-[10px] font-bold text-walco-green-400">
+                  PDF / Foto
+                </span>
+              </div>
+
+              <p className="text-xs text-walco-graphite-600">
+                Envie a fatura do cliente (PDF, JPG ou PNG). A IA extrai titular, CPF/CNPJ,
+                endereço, ligação, consumo médio (kWh) e tarifa real (R$/kWh).
+              </p>
+
+              <input
+                ref={billFileInputRef}
+                type="file"
+                accept="application/pdf,image/jpeg,image/png,image/webp"
+                onChange={(e) => void handleBillFileSelected(e)}
+                className="hidden"
+              />
+
+              <button
+                type="button"
+                disabled={parsingBill}
+                onClick={() => billFileInputRef.current?.click()}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-walco-navy-600/35 bg-white px-4 py-4 text-xs font-bold text-walco-navy-900 transition-colors hover:border-walco-green-500 hover:bg-walco-green-500/5 disabled:opacity-60"
+              >
+                {parsingBill ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin text-walco-green-600" />
+                    <span>Lendo fatura com Inteligência Artificial...</span>
+                  </>
+                ) : (
+                  <>
+                    <FileUp className="h-4 w-4 text-walco-green-600" />
+                    <span>Selecionar Fatura (PDF, JPG ou PNG até 8 MB)</span>
+                  </>
+                )}
+              </button>
+
+              {billParseError && (
+                <div className="rounded-xl border border-rose-300 bg-rose-50 p-3 text-xs text-rose-900">
+                  {billParseError}
+                </div>
+              )}
+
+              {parsedBill && (
+                <div className="space-y-2 rounded-xl border border-walco-green-500/40 bg-white p-3 text-xs">
+                  <div className="flex items-center justify-between font-bold text-walco-navy-900">
+                    <span>Dados Extraídos da Fatura</span>
+                    <span className="text-[11px] text-walco-green-700">
+                      {parsedBill.utilityCompany || 'Distribuidora'}
+                    </span>
+                  </div>
+                  <div className="space-y-1 text-[11px] text-walco-graphite-600">
+                    <div>
+                      <strong>Titular:</strong> {parsedBill.clientName || 'Não identificado'}
+                    </div>
+                    {parsedBill.consumerUnitCode && (
+                      <div>
+                        <strong>UC:</strong> {parsedBill.consumerUnitCode} •{' '}
+                        {CONNECTION_PHASE_LABELS[parsedBill.connectionType]}
+                      </div>
+                    )}
+                    <div>
+                      <strong>Média apurada:</strong> {parsedBill.averageMonthlyKwh} kWh/mês •{' '}
+                      <strong>Tarifa efetiva:</strong>{' '}
+                      {formatCurrencyBrl(parsedBill.effectiveTariffBrl)}/kWh
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={applyingAutoBudget || !autoBudgetPreview.isValid}
+                    onClick={() => void handleApplyAutoBudgetAndClient(true)}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-walco-green-500 px-3 py-2 text-xs font-bold text-walco-navy-950 hover:bg-walco-green-400 disabled:opacity-50"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>Preencher Cliente + Aplicar Orçamento</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Coluna 2: Dimensionamento & Orçamento Automático por Consumo */}
+            <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 lg:col-span-7">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="flex items-center gap-1.5 text-xs font-bold text-walco-navy-900 uppercase">
+                  <Calculator className="h-4 w-4 text-walco-green-600" />
+                  <span>2. Orçamento Automático por Consumo (kWh/mês)</span>
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPricingDraft(pricingConfig);
+                    setPricingModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-walco-surface px-2.5 py-1 text-[11px] font-bold text-walco-navy-900 hover:border-walco-navy-600"
+                >
+                  <Settings2 className="h-3.5 w-3.5 text-walco-green-600" />
+                  <span>Tabela de Preços</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div>
+                  <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                    Consumo Médio (kWh/mês) *
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={autoConsumptionKwh}
+                    onChange={(e) => setAutoConsumptionKwh(e.target.value)}
+                    placeholder="Ex.: 950"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-walco-navy-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                    Padrão de Ligação
+                  </label>
+                  <select
+                    value={autoPhase}
+                    onChange={(e) => setAutoPhase(e.target.value as ConnectionPhase)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-walco-graphite-900"
+                  >
+                    {Object.entries(CONNECTION_PHASE_LABELS).map(([k, label]) => (
+                      <option key={k} value={k}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                    Cidade (CRESESB)
+                  </label>
+                  <select
+                    value={autoCityKey}
+                    onChange={(e) => setAutoCityKey(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-walco-graphite-900"
+                  >
+                    {SOLAR_CITIES.map((c) => (
+                      <option key={c.key} value={c.key}>
+                        {c.label} ({c.hsp.toFixed(2)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                    Orientação do Telhado
+                  </label>
+                  <select
+                    value={autoOrientation}
+                    onChange={(e) => setAutoOrientation(e.target.value as SolarOrientation)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-walco-graphite-900"
+                  >
+                    {SOLAR_ORIENTATIONS.map((o) => (
+                      <option key={o.key} value={o.key}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                    Inclinação (°)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={45}
+                    value={autoTiltDegrees}
+                    onChange={(e) => setAutoTiltDegrees(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-walco-graphite-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                    Tarifa (R$/kWh)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={autoTariffBrl}
+                    onChange={(e) => setAutoTariffBrl(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-walco-graphite-900"
+                  />
+                </div>
+              </div>
+
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-walco-graphite-600">
+                <input
+                  type="checkbox"
+                  checked={autoSubtractAvailability}
+                  onChange={(e) => setAutoSubtractAvailability(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-walco-navy-900"
+                />
+                <span>Descontar custo de disponibilidade ANEEL conforme fase da ligação</span>
+              </label>
+
+              {autoBudgetPreview.isValid ? (
+                <div className="space-y-3 rounded-xl border border-walco-green-500/35 bg-walco-surface p-3.5">
+                  <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+                    <div>
+                      <div className="text-[10px] font-bold text-walco-graphite-600 uppercase">
+                        Arranjo Sugerido
+                      </div>
+                      <div className="font-bold text-walco-navy-900">
+                        {autoBudgetPreview.moduleQuantity}× {autoBudgetPreview.moduleWp} Wp
+                      </div>
+                      <div className="text-[11px] text-walco-graphite-600">
+                        {autoBudgetPreview.dcPowerKwp.toFixed(2).replace('.', ',')} kWp
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[10px] font-bold text-walco-graphite-600 uppercase">
+                        Inversor
+                      </div>
+                      <div className="font-bold text-walco-navy-900">
+                        {autoBudgetPreview.inverterQuantity}× {autoBudgetPreview.inverterUnitKw} kW
+                      </div>
+                      <div className="text-[11px] text-walco-graphite-600">
+                        Overload {autoBudgetPreview.solarResult.overloadPercent.toFixed(1)}%
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[10px] font-bold text-walco-graphite-600 uppercase">
+                        Est. de Geração
+                      </div>
+                      <div className="font-bold text-walco-navy-900">
+                        {Math.round(autoBudgetPreview.solarResult.monthlyKwh).toLocaleString(
+                          'pt-BR'
+                        )}{' '}
+                        kWh/mês
+                      </div>
+                      <div className="text-[11px] text-walco-green-700">
+                        Econ. est.{' '}
+                        {formatCurrencyBrl(autoBudgetPreview.solarResult.monthlySavingsBrl)}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[10px] font-bold text-walco-graphite-600 uppercase">
+                        Orçamento Total
+                      </div>
+                      <div className="font-extrabold text-walco-navy-900">
+                        {formatCurrencyBrl(autoBudgetPreview.totalBrl)}
+                      </div>
+                      {autoBudgetPreview.estimatedPaybackYears && (
+                        <div className="text-[11px] text-walco-graphite-600">
+                          Retorno est. ~{autoBudgetPreview.estimatedPaybackYears} anos
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={applyingAutoBudget}
+                    onClick={() => void handleApplyAutoBudgetAndClient(Boolean(parsedBill))}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-walco-navy-900 px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-walco-navy-800 disabled:opacity-60"
+                  >
+                    {applyingAutoBudget ? (
+                      <Loader2 className="h-4 w-4 animate-spin text-walco-green-400" />
+                    ) : (
+                      <Sparkles className="h-4 w-4 text-walco-green-400" />
+                    )}
+                    <span>Gerar Orçamento Completo + Anexo Técnico</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-dashed border-slate-300 bg-walco-surface p-3 text-xs text-walco-graphite-600">
+                  Informe o consumo mensal (kWh/mês) acima para calcular módulos, inversor, escopo,
+                  investimento e Anexo Técnico automaticamente.
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Toast Feedback */}
@@ -555,13 +1318,13 @@ export function CommercialProposalModule() {
       {/* Grid Principal: Formulário (8 cols) + Resumo Executivo (4 cols) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="space-y-6 lg:col-span-8">
-          {/* 1. Identificação da Proposta e Cliente */}
+          {/* 1. Identificação da Proposta e Cliente (Layout espaçoso, 1 por linha nos campos extensos) */}
           <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm sm:p-6">
             <h3 className="text-sm font-bold tracking-wide text-walco-navy-900 uppercase">
               1. Identificação da Proposta e Cliente
             </h3>
 
-            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
                   Nº da Proposta *
@@ -580,9 +1343,7 @@ export function CommercialProposalModule() {
                 </label>
                 <select
                   value={draft.category}
-                  onChange={(e) =>
-                    setDraft((p) => ({ ...p, category: e.target.value as ProposalCategory }))
-                  }
+                  onChange={(e) => handleCategoryChange(e.target.value as ProposalCategory)}
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
                 >
                   {Object.entries(PROPOSAL_CATEGORY_LABELS).map(([k, label]) => (
@@ -616,21 +1377,6 @@ export function CommercialProposalModule() {
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
                 />
               </div>
-            </div>
-
-            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="sm:col-span-2">
-                <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
-                  Título / Objeto da Proposta *
-                </label>
-                <input
-                  type="text"
-                  value={draft.title}
-                  onChange={(e) => setDraft((p) => ({ ...p, title: e.target.value }))}
-                  placeholder="Ex.: Instalação de Sistema de Desligamento Rápido (RSD)"
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
-                />
-              </div>
 
               <div>
                 <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
@@ -652,22 +1398,37 @@ export function CommercialProposalModule() {
               </div>
             </div>
 
-            <div className="mt-4">
-              <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
-                Subtítulo Técnico (Capa)
-              </label>
-              <input
-                type="text"
-                value={draft.subtitle}
-                onChange={(e) => setDraft((p) => ({ ...p, subtitle: e.target.value }))}
-                placeholder="Ex.: Fornecimento de equipamentos, infraestrutura e execução técnica"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
-              />
+            <div className="mt-4 space-y-4">
+              <div>
+                <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
+                  Título / Objeto da Proposta *
+                </label>
+                <input
+                  type="text"
+                  value={draft.title}
+                  onChange={(e) => setDraft((p) => ({ ...p, title: e.target.value }))}
+                  placeholder="Ex.: Instalação de Sistema de Desligamento Rápido (RSD)"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
+                  Subtítulo Técnico (Capa)
+                </label>
+                <input
+                  type="text"
+                  value={draft.subtitle}
+                  onChange={(e) => setDraft((p) => ({ ...p, subtitle: e.target.value }))}
+                  placeholder="Ex.: Fornecimento de equipamentos, infraestrutura e execução técnica"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
+                />
+              </div>
             </div>
 
             <hr className="my-5 border-slate-100" />
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="space-y-4">
               <div>
                 <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
                   Cliente / Razão Social *
@@ -701,25 +1462,25 @@ export function CommercialProposalModule() {
                 />
               </div>
 
-              <div>
-                <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
-                  CPF / CNPJ (opcional)
-                </label>
-                <input
-                  type="text"
-                  value={draft.client.document}
-                  onChange={(e) =>
-                    setDraft((p) => ({
-                      ...p,
-                      client: { ...p.client, document: e.target.value },
-                    }))
-                  }
-                  placeholder="00.000.000/0001-00"
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
-                />
-              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
+                    CPF / CNPJ (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.client.document}
+                    onChange={(e) =>
+                      setDraft((p) => ({
+                        ...p,
+                        client: { ...p.client, document: e.target.value },
+                      }))
+                    }
+                    placeholder="00.000.000/0001-00"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
+                  />
+                </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
                     Telefone / WhatsApp
@@ -734,23 +1495,24 @@ export function CommercialProposalModule() {
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
                   />
                 </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
-                    E-mail
-                  </label>
-                  <input
-                    type="email"
-                    value={draft.client.email}
-                    onChange={(e) =>
-                      setDraft((p) => ({ ...p, client: { ...p.client, email: e.target.value } }))
-                    }
-                    placeholder="cliente@empresa.com.br"
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
-                  />
-                </div>
               </div>
 
-              <div className="sm:col-span-2">
+              <div>
+                <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
+                  E-mail
+                </label>
+                <input
+                  type="email"
+                  value={draft.client.email}
+                  onChange={(e) =>
+                    setDraft((p) => ({ ...p, client: { ...p.client, email: e.target.value } }))
+                  }
+                  placeholder="cliente@empresa.com.br"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
+                />
+              </div>
+
+              <div>
                 <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
                   Endereço do Cliente / Obra
                 </label>
@@ -770,7 +1532,7 @@ export function CommercialProposalModule() {
           {/* 2. Apresentação e Recursos Visuais do PDF */}
           <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm sm:p-6">
             <h3 className="text-sm font-bold tracking-wide text-walco-navy-900 uppercase">
-              2. Apresentação, Objetivo & Opções do PDF
+              2. Apresentação, Objetivo &amp; Opções do PDF
             </h3>
 
             <div className="mt-3">
@@ -864,19 +1626,27 @@ export function CommercialProposalModule() {
                 <div className="text-xs">
                   <div className="font-bold text-walco-navy-900">Nota de Linhas de Financiamento</div>
                   <div className="text-walco-graphite-600">
-                    Menciona compatibilidade com financiamento bancário na Seção 6.
+                    Menciona compatibilidade com financiamento bancário na Seção 5.
                   </div>
                 </div>
               </label>
             </div>
 
+            {/* Capas filtradas exclusivamente pela categoria selecionada */}
             {draft.options.includeCover && (
-              <div className="mt-4">
-                <span className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
-                  Imagem da Capa Executiva
-                </span>
-                <div className="mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                  {COVER_THEME_OPTIONS.map((opt) => {
+              <div className="mt-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-walco-navy-900 uppercase">
+                    Imagem da Capa Executiva — {PROPOSAL_CATEGORY_LABELS[draft.category]} (
+                    {categoryCoverOptions.length} opções)
+                  </span>
+                  <span className="text-[11px] text-walco-graphite-600">
+                    Exibindo apenas imagens exclusivas da categoria selecionada
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  {categoryCoverOptions.map((opt) => {
                     const selected = draft.options.coverTheme === opt.key;
                     return (
                       <button
@@ -897,11 +1667,11 @@ export function CommercialProposalModule() {
                         <img
                           src={opt.imagePath}
                           alt={opt.label}
-                          className="h-20 w-full object-cover"
+                          className="h-24 w-full object-cover"
                         />
                         <div className="p-2.5">
                           <div className="text-xs font-bold text-walco-navy-900">{opt.label}</div>
-                          <div className="text-[11px] text-walco-graphite-600">
+                          <div className="text-[11px] leading-snug text-walco-graphite-600">
                             {opt.description}
                           </div>
                         </div>
@@ -912,33 +1682,244 @@ export function CommercialProposalModule() {
               </div>
             )}
 
-            {/* Anexo opcional da Calculadora Solar FV */}
-            <div className="mt-4 rounded-xl border border-slate-200 bg-walco-surface p-3.5">
+            {/* Anexo Técnico da Proposta (Simulação Salva ou Lançamento Direto kWp/kW) */}
+            <div
+              id="annex-tecnico-card"
+              className="mt-5 rounded-xl border border-slate-200 bg-walco-surface p-4"
+            >
               <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
                 <div className="flex items-center gap-2 text-xs font-bold text-walco-navy-900">
                   <Sun className="h-4 w-4 text-walco-green-600" />
-                  <span>Anexo Opcional — Estudo da Calculadora Solar FV</span>
+                  <span>Anexo Técnico Completo — Estimativa de Geração (última página)</span>
                 </div>
-                <select
-                  value={draft.solarAttachment?.simulationId ?? ''}
-                  onChange={(e) => handleSelectSolarSimulation(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
-                >
-                  <option value="">Não anexar estudo solar</option>
-                  {solarSims.map((sim) => (
-                    <option key={sim.id} value={sim.id}>
-                      {sim.project_name} ({Number(sim.dc_power_kwp).toFixed(2)} kWp •{' '}
-                      {Math.round(Number(sim.monthly_kwh))} kWh/mês)
-                    </option>
-                  ))}
-                </select>
+
+                <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setAnnexMode('quick')}
+                    className={`rounded-md px-2.5 py-1 transition-colors ${
+                      annexMode === 'quick'
+                        ? 'bg-walco-navy-900 text-white'
+                        : 'text-walco-graphite-600 hover:text-walco-navy-900'
+                    }`}
+                  >
+                    Lançar kWp / kW Agora
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAnnexMode('saved')}
+                    className={`rounded-md px-2.5 py-1 transition-colors ${
+                      annexMode === 'saved'
+                        ? 'bg-walco-navy-900 text-white'
+                        : 'text-walco-graphite-600 hover:text-walco-navy-900'
+                    }`}
+                  >
+                    Simulação Salva ({solarSims.length})
+                  </button>
+                </div>
               </div>
-              {draft.solarAttachment && (
-                <p className="mt-2 text-[11px] text-walco-graphite-600">
-                  Anexado ao PDF: <strong>{draft.solarAttachment.projectName}</strong> —{' '}
-                  {draft.solarAttachment.dcPowerKwp.toFixed(2)} kWp / Inversor{' '}
-                  {draft.solarAttachment.acPowerKw.toFixed(2)} kW • Estimativa de geração de{' '}
-                  {Math.round(draft.solarAttachment.monthlyKwh).toLocaleString('pt-BR')} kWh/mês.
+
+              {annexMode === 'saved' ? (
+                <div className="mt-3">
+                  <select
+                    value={draft.solarAttachment?.simulationId ?? ''}
+                    onChange={(e) => handleSelectSolarSimulation(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
+                  >
+                    <option value="">Selecionar simulação salva da Calculadora Solar...</option>
+                    {solarSims.map((sim) => (
+                      <option key={sim.id} value={sim.id}>
+                        {sim.project_name} ({Number(sim.dc_power_kwp).toFixed(2)} kWp /{' '}
+                        {Number(sim.ac_power_kw).toFixed(2)} kW •{' '}
+                        {Math.round(Number(sim.monthly_kwh))} kWh/mês)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div className="mt-3 space-y-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div>
+                      <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                        Módulos (kWp) *
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={quickDcKwp}
+                        onChange={(e) => setQuickDcKwp(e.target.value)}
+                        placeholder="Ex.: 12.6"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-walco-graphite-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                        Inversor (kW) *
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={quickAcKw}
+                        onChange={(e) => setQuickAcKw(e.target.value)}
+                        placeholder="Ex.: 10"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-walco-graphite-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                        Cidade (CRESESB)
+                      </label>
+                      <select
+                        value={quickCityKey}
+                        onChange={(e) => setQuickCityKey(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-walco-graphite-900"
+                      >
+                        {SOLAR_CITIES.map((c) => (
+                          <option key={c.key} value={c.key}>
+                            {c.label} ({c.hsp.toFixed(2)})
+                          </option>
+                        ))}
+                        <option value={CUSTOM_CITY_KEY}>Personalizado</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                        Tarifa (R$/kWh)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={quickTariffBrl}
+                        onChange={(e) => setQuickTariffBrl(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-walco-graphite-900"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                        Orientação do Telhado
+                      </label>
+                      <select
+                        value={quickOrientation}
+                        onChange={(e) => setQuickOrientation(e.target.value as SolarOrientation)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-walco-graphite-900"
+                      >
+                        {SOLAR_ORIENTATIONS.map((o) => (
+                          <option key={o.key} value={o.key}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                        Inclinação (°)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={45}
+                        value={quickTiltDegrees}
+                        onChange={(e) => setQuickTiltDegrees(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-walco-graphite-900"
+                      />
+                    </div>
+
+                    {quickCityKey === CUSTOM_CITY_KEY ? (
+                      <div>
+                        <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                          HSP Manual
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={quickCustomHsp}
+                          onChange={(e) => setQuickCustomHsp(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-walco-graphite-900"
+                        />
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                          PR Base (%)
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={quickPrPercent}
+                          onChange={(e) => setQuickPrPercent(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-walco-graphite-900"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:flex-row sm:items-center">
+                    <div className="text-xs text-walco-graphite-600">
+                      {quickSolarPreview.isValid ? (
+                        <>
+                          <strong className="text-walco-navy-900">
+                            {Math.round(quickSolarPreview.monthlyKwh).toLocaleString('pt-BR')}{' '}
+                            kWh/mês
+                          </strong>{' '}
+                          ({Math.round(quickSolarPreview.annualKwh).toLocaleString('pt-BR')}{' '}
+                          kWh/ano) • Econ. est.{' '}
+                          <strong className="text-walco-green-700">
+                            {formatCurrencyBrl(quickSolarPreview.monthlySavingsBrl)}/mês
+                          </strong>{' '}
+                          • Overload {quickSolarPreview.overloadPercent.toFixed(1)}%
+                        </>
+                      ) : (
+                        <span>Informe kWp dos módulos e kW do inversor para gerar o gráfico.</span>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={savingQuickAnnex || !quickSolarPreview.isValid}
+                      onClick={() => void handleGenerateAndAttachQuickSolar()}
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-walco-navy-900 px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-walco-navy-800 disabled:opacity-50"
+                    >
+                      {savingQuickAnnex ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-walco-green-400" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5 text-walco-green-400" />
+                      )}
+                      <span>Gerar, Salvar e Anexar na Proposta</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {draft.options.includeSolarAttachment && draft.solarAttachment ? (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-walco-green-500/35 bg-walco-green-500/10 px-3 py-2 text-[11px] text-walco-navy-900">
+                  <span>
+                    <strong>Anexo Técnico ativo:</strong> {draft.solarAttachment.projectName} —{' '}
+                    {draft.solarAttachment.dcPowerKwp.toFixed(2)} kWp / Inversor{' '}
+                    {draft.solarAttachment.acPowerKw.toFixed(2)} kW • Estimativa{' '}
+                    {Math.round(draft.solarAttachment.monthlyKwh).toLocaleString('pt-BR')} kWh/mês
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraft((p) => ({
+                        ...p,
+                        solarAttachment: null,
+                        options: { ...p.options, includeSolarAttachment: false },
+                      }))
+                    }
+                    className="font-semibold text-rose-700 hover:underline"
+                  >
+                    Remover anexo
+                  </button>
+                </div>
+              ) : (
+                <p className="mt-2.5 text-[11px] font-medium text-amber-700">
+                  Nenhum Anexo Técnico anexado ainda — lance kWp/kW acima ou use o Assistente
+                  Inteligente Solar.
                 </p>
               )}
             </div>
@@ -947,7 +1928,7 @@ export function CommercialProposalModule() {
           {/* 3. Escopo de Produtos e Serviços */}
           <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm sm:p-6">
             <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-              <div>
+              <div className="min-w-0">
                 <h3 className="text-sm font-bold tracking-wide text-walco-navy-900 uppercase">
                   3. Escopo dos Serviços e Produtos
                 </h3>
@@ -959,22 +1940,23 @@ export function CommercialProposalModule() {
                 </p>
               </div>
 
-              <div className="flex flex-wrap gap-2">
+              {/* Botões lado a lado em 1 linha sem quebra */}
+              <div className="flex shrink-0 flex-nowrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => handleAddScopeItem(false)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-walco-navy-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-walco-navy-800"
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-walco-navy-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-walco-navy-800"
                 >
                   <Plus className="h-3.5 w-3.5 text-walco-green-400" />
-                  <span>Adicionar Item</span>
+                  <span>Novo Item</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleAddScopeItem(true)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-walco-green-500/40 bg-walco-green-500/10 px-3 py-1.5 text-xs font-bold text-walco-green-800 hover:bg-walco-green-500/20"
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-walco-green-500/40 bg-walco-green-500/10 px-3 py-1.5 text-xs font-bold text-walco-green-800 hover:bg-walco-green-500/20"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  <span>Item &quot;Incluso&quot;</span>
+                  <span>Item Incluso</span>
                 </button>
               </div>
             </div>
@@ -1033,8 +2015,9 @@ export function CommercialProposalModule() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-                    <div className="sm:col-span-5">
+                  {/* Layout ergonômico: Descrição em linha própria + métricas + observação */}
+                  <div className="space-y-3">
+                    <div>
                       <label className="block text-[10px] font-semibold text-walco-graphite-600 uppercase">
                         Descrição do Produto / Serviço
                       </label>
@@ -1044,44 +2027,44 @@ export function CommercialProposalModule() {
                         onChange={(e) =>
                           handleUpdateScopeItem(item.id, { description: e.target.value })
                         }
-                        placeholder="Ex.: Receptor RSDW01 W0 ou Módulo 630W"
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
+                        placeholder="Ex.: Receptor RSD ou Módulo Fotovoltaico 585 Wp"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
                       />
                     </div>
 
-                    <div className="sm:col-span-2">
-                      <label className="block text-[10px] font-semibold text-walco-graphite-600 uppercase">
-                        Unid.
-                      </label>
-                      <input
-                        type="text"
-                        disabled={item.included}
-                        value={item.included ? 'Incluso' : item.unit}
-                        onChange={(e) => handleUpdateScopeItem(item.id, { unit: e.target.value })}
-                        placeholder="un / cj"
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-walco-graphite-900 disabled:bg-slate-100"
-                      />
-                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <div>
+                        <label className="block text-[10px] font-semibold text-walco-graphite-600 uppercase">
+                          Unidade
+                        </label>
+                        <input
+                          type="text"
+                          disabled={item.included}
+                          value={item.included ? 'Incluso' : item.unit}
+                          onChange={(e) => handleUpdateScopeItem(item.id, { unit: e.target.value })}
+                          placeholder="un / cj / serv"
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-walco-graphite-900 disabled:bg-slate-100"
+                        />
+                      </div>
 
-                    <div className="sm:col-span-2">
-                      <label className="block text-[10px] font-semibold text-walco-graphite-600 uppercase">
-                        Qtd.
-                      </label>
-                      <input
-                        type="text"
-                        disabled={item.included}
-                        value={item.included ? 'Incluso' : item.quantity}
-                        onChange={(e) =>
-                          handleUpdateScopeItem(item.id, { quantity: e.target.value })
-                        }
-                        placeholder="1"
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-walco-graphite-900 disabled:bg-slate-100"
-                      />
-                    </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold text-walco-graphite-600 uppercase">
+                          Quantidade
+                        </label>
+                        <input
+                          type="text"
+                          disabled={item.included}
+                          value={item.included ? 'Incluso' : item.quantity}
+                          onChange={(e) =>
+                            handleUpdateScopeItem(item.id, { quantity: e.target.value })
+                          }
+                          placeholder="1"
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-walco-graphite-900 disabled:bg-slate-100"
+                        />
+                      </div>
 
-                    <div className="sm:col-span-3">
-                      {draft.pricingMode === 'itemized' ? (
-                        <>
+                      {draft.pricingMode === 'itemized' && (
+                        <div>
                           <label className="block text-[10px] font-semibold text-walco-graphite-600 uppercase">
                             Valor Unit. (R$)
                           </label>
@@ -1098,50 +2081,34 @@ export function CommercialProposalModule() {
                             }
                             className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-walco-graphite-900 disabled:bg-slate-100"
                           />
-                        </>
-                      ) : (
-                        <>
-                          <label className="block text-[10px] font-semibold text-walco-graphite-600 uppercase">
-                            Observação
-                          </label>
-                          <input
-                            type="text"
-                            value={item.notes}
-                            onChange={(e) =>
-                              handleUpdateScopeItem(item.id, { notes: e.target.value })
-                            }
-                            placeholder="Marca / detalhe técnico"
-                            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
-                          />
-                        </>
+                        </div>
                       )}
                     </div>
 
-                    {draft.pricingMode === 'itemized' && (
-                      <div className="sm:col-span-12">
-                        <input
-                          type="text"
-                          value={item.notes}
-                          onChange={(e) =>
-                            handleUpdateScopeItem(item.id, { notes: e.target.value })
-                          }
-                          placeholder="Observação técnica deste item (exibida na tabela de escopo)"
-                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
-                        />
-                      </div>
-                    )}
+                    <div>
+                      <label className="block text-[10px] font-semibold text-walco-graphite-600 uppercase">
+                        Observação Técnica do Item
+                      </label>
+                      <input
+                        type="text"
+                        value={item.notes}
+                        onChange={(e) => handleUpdateScopeItem(item.id, { notes: e.target.value })}
+                        placeholder="Especificação, fabricante ou detalhe técnico (exibido na tabela do PDF)"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
               ))}
             </div>
           </section>
 
-          {/* 4. Prazo e Condições de Execução */}
+          {/* 4. Prazo e Condições de Execução (1 por linha) */}
           <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm sm:p-6">
             <h3 className="text-sm font-bold tracking-wide text-walco-navy-900 uppercase">
               4. Prazo e Condições de Execução
             </h3>
-            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="mt-4 space-y-4">
               <div>
                 <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
                   Prazo Estimado
@@ -1197,8 +2164,8 @@ export function CommercialProposalModule() {
                 <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
                   Condições de Execução
                 </label>
-                <input
-                  type="text"
+                <textarea
+                  rows={2}
                   value={draft.execution.conditions}
                   onChange={(e) =>
                     setDraft((p) => ({
@@ -1217,7 +2184,7 @@ export function CommercialProposalModule() {
             <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
               <div>
                 <h3 className="text-sm font-bold tracking-wide text-walco-navy-900 uppercase">
-                  5 e 6. Condições Comerciais — Investimento & Pagamento
+                  5 e 6. Condições Comerciais — Investimento &amp; Pagamento
                 </h3>
                 <p className="text-xs text-walco-graphite-600">
                   Escolha entre detalhar por blocos (Material / Infra / Mão de Obra) ou usar o preço
@@ -1253,13 +2220,13 @@ export function CommercialProposalModule() {
             </div>
 
             {draft.pricingMode === 'grouped' ? (
-              <div className="mt-4 space-y-2.5">
+              <div className="mt-4 space-y-3">
                 {draft.investmentItems.map((inv, idx) => (
                   <div
                     key={inv.id}
-                    className="grid grid-cols-1 items-end gap-2.5 rounded-xl border border-slate-200 bg-walco-surface p-3 sm:grid-cols-12"
+                    className="space-y-3 rounded-xl border border-slate-200 bg-walco-surface p-3.5"
                   >
-                    <div className="sm:col-span-6">
+                    <div>
                       <label className="block text-[10px] font-semibold text-walco-graphite-600 uppercase">
                         Bloco {String(idx + 1).padStart(2, '0')} — Descrição
                       </label>
@@ -1274,63 +2241,66 @@ export function CommercialProposalModule() {
                             ),
                           }))
                         }
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-walco-graphite-900"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-walco-graphite-900"
                       />
                     </div>
-                    <div className="sm:col-span-2">
-                      <label className="block text-[10px] font-semibold text-walco-graphite-600 uppercase">
-                        Qtd.
-                      </label>
-                      <input
-                        type="text"
-                        value={inv.quantity}
-                        onChange={(e) =>
-                          setDraft((p) => ({
-                            ...p,
-                            investmentItems: p.investmentItems.map((it) =>
-                              it.id === inv.id ? { ...it, quantity: e.target.value } : it
-                            ),
-                          }))
-                        }
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-walco-graphite-900"
-                      />
-                    </div>
-                    <div className="sm:col-span-3">
-                      <label className="block text-[10px] font-semibold text-walco-graphite-600 uppercase">
-                        Valor (R$)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        value={inv.valueBrl}
-                        onChange={(e) =>
-                          setDraft((p) => ({
-                            ...p,
-                            investmentItems: p.investmentItems.map((it) =>
-                              it.id === inv.id
-                                ? { ...it, valueBrl: Number(e.target.value) || 0 }
-                                : it
-                            ),
-                          }))
-                        }
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-semibold text-walco-navy-900"
-                      />
-                    </div>
-                    <div className="flex justify-end sm:col-span-1">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDraft((p) => ({
-                            ...p,
-                            investmentItems: p.investmentItems.filter((it) => it.id !== inv.id),
-                          }))
-                        }
-                        className="rounded-lg border border-rose-200 bg-white p-2 text-rose-600 hover:bg-rose-50"
-                        aria-label="Remover bloco de investimento"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+
+                    <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-12">
+                      <div className="sm:col-span-4">
+                        <label className="block text-[10px] font-semibold text-walco-graphite-600 uppercase">
+                          Qtd.
+                        </label>
+                        <input
+                          type="text"
+                          value={inv.quantity}
+                          onChange={(e) =>
+                            setDraft((p) => ({
+                              ...p,
+                              investmentItems: p.investmentItems.map((it) =>
+                                it.id === inv.id ? { ...it, quantity: e.target.value } : it
+                              ),
+                            }))
+                          }
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-walco-graphite-900"
+                        />
+                      </div>
+                      <div className="sm:col-span-6">
+                        <label className="block text-[10px] font-semibold text-walco-graphite-600 uppercase">
+                          Valor (R$)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          value={inv.valueBrl}
+                          onChange={(e) =>
+                            setDraft((p) => ({
+                              ...p,
+                              investmentItems: p.investmentItems.map((it) =>
+                                it.id === inv.id
+                                  ? { ...it, valueBrl: Number(e.target.value) || 0 }
+                                  : it
+                              ),
+                            }))
+                          }
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-semibold text-walco-navy-900"
+                        />
+                      </div>
+                      <div className="flex justify-end sm:col-span-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraft((p) => ({
+                              ...p,
+                              investmentItems: p.investmentItems.filter((it) => it.id !== inv.id),
+                            }))
+                          }
+                          className="rounded-lg border border-rose-200 bg-white p-2 text-rose-600 hover:bg-rose-50"
+                          aria-label="Remover bloco de investimento"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -1346,7 +2316,7 @@ export function CommercialProposalModule() {
               </div>
             ) : (
               <div className="mt-4 rounded-xl border border-slate-200 bg-walco-surface p-3.5 text-xs text-walco-graphite-600">
-                No modo <strong>Por Item</strong>, a Seção 5 do PDF exibirá automaticamente cada
+                No modo <strong>Por Item</strong>, a Seção 4 do PDF exibirá automaticamente cada
                 item da Seção 3 com sua quantidade, valor unitário e subtotal (mantendo itens{' '}
                 <strong>Incluso</strong> destacados em verde).
               </div>
@@ -1399,7 +2369,7 @@ export function CommercialProposalModule() {
               </div>
             </div>
 
-            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="mt-4 space-y-4">
               <div>
                 <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
                   Condição de Pagamento
@@ -1436,16 +2406,16 @@ export function CommercialProposalModule() {
             </div>
           </section>
 
-          {/* 7–10. Garantia, Responsabilidades, Observações e Emissor */}
+          {/* 6–9. Garantia, Responsabilidades, Observações e Emissor (1 por linha nos textos) */}
           <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm sm:p-6">
             <h3 className="text-sm font-bold tracking-wide text-walco-navy-900 uppercase">
-              7 a 10. Garantia, Responsabilidades, Observações e Emissor
+              6 a 9. Garantia, Responsabilidades, Observações e Emissor
             </h3>
 
             <div className="mt-4 space-y-4">
               <div>
                 <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
-                  7. Garantia
+                  6. Garantia
                 </label>
                 <textarea
                   rows={3}
@@ -1455,7 +2425,7 @@ export function CommercialProposalModule() {
                 />
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="space-y-4">
                 <div>
                   <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
                     Responsabilidades da Walco
@@ -1469,7 +2439,7 @@ export function CommercialProposalModule() {
                         responsibilities: { ...p.responsibilities, walco: e.target.value },
                       }))
                     }
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-walco-graphite-900"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900"
                   />
                 </div>
                 <div>
@@ -1485,7 +2455,7 @@ export function CommercialProposalModule() {
                         responsibilities: { ...p.responsibilities, client: e.target.value },
                       }))
                     }
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-walco-graphite-900"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900"
                   />
                 </div>
                 <div>
@@ -1501,89 +2471,92 @@ export function CommercialProposalModule() {
                         responsibilities: { ...p.responsibilities, exclusions: e.target.value },
                       }))
                     }
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-walco-graphite-900"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900"
                   />
                 </div>
               </div>
 
               <div>
                 <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
-                  9. Observações e Condições Gerais
+                  8. Observações e Condições Gerais
                 </label>
                 <textarea
-                  rows={2}
+                  rows={3}
                   value={draft.generalNotesText}
                   onChange={(e) => setDraft((p) => ({ ...p, generalNotesText: e.target.value }))}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900"
                 />
               </div>
 
-              <div className="grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 sm:grid-cols-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
-                    Responsável Walco (Assinatura)
-                  </label>
-                  <input
-                    type="text"
-                    value={draft.issuer.name}
-                    onChange={(e) =>
-                      setDraft((p) => ({ ...p, issuer: { ...p.issuer, name: e.target.value } }))
-                    }
-                    placeholder="Nome do emissor"
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900"
-                  />
+              <div className="space-y-4 border-t border-slate-100 pt-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
+                      Responsável Walco (Assinatura)
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.issuer.name}
+                      onChange={(e) =>
+                        setDraft((p) => ({ ...p, issuer: { ...p.issuer, name: e.target.value } }))
+                      }
+                      placeholder="Nome do emissor"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
+                      Cargo / Função
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.issuer.roleTitle}
+                      onChange={(e) =>
+                        setDraft((p) => ({
+                          ...p,
+                          issuer: { ...p.issuer, roleTitle: e.target.value },
+                        }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
+                      CREA / CFT (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.issuer.registration}
+                      onChange={(e) =>
+                        setDraft((p) => ({
+                          ...p,
+                          issuer: { ...p.issuer, registration: e.target.value },
+                        }))
+                      }
+                      placeholder="Omitido se vazio"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
+                      CNPJ Walco na Capa (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.issuer.companyRegistration}
+                      onChange={(e) =>
+                        setDraft((p) => ({
+                          ...p,
+                          issuer: { ...p.issuer, companyRegistration: e.target.value },
+                        }))
+                      }
+                      placeholder="Omitido se vazio"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900"
+                    />
+                  </div>
                 </div>
+
                 <div>
-                  <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
-                    Cargo / Função
-                  </label>
-                  <input
-                    type="text"
-                    value={draft.issuer.roleTitle}
-                    onChange={(e) =>
-                      setDraft((p) => ({
-                        ...p,
-                        issuer: { ...p.issuer, roleTitle: e.target.value },
-                      }))
-                    }
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
-                    CREA / CFT (opcional)
-                  </label>
-                  <input
-                    type="text"
-                    value={draft.issuer.registration}
-                    onChange={(e) =>
-                      setDraft((p) => ({
-                        ...p,
-                        issuer: { ...p.issuer, registration: e.target.value },
-                      }))
-                    }
-                    placeholder="Omitido se vazio"
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
-                    CNPJ Walco na Capa (opcional)
-                  </label>
-                  <input
-                    type="text"
-                    value={draft.issuer.companyRegistration}
-                    onChange={(e) =>
-                      setDraft((p) => ({
-                        ...p,
-                        issuer: { ...p.issuer, companyRegistration: e.target.value },
-                      }))
-                    }
-                    placeholder="Omitido se vazio"
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900"
-                  />
-                </div>
-                <div className="sm:col-span-2">
                   <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
                     Endereço da Sede na Capa (opcional)
                   </label>
@@ -1662,11 +2635,23 @@ export function CommercialProposalModule() {
 
             <div className="space-y-1.5 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-[11px] text-slate-300">
               <div className="font-bold text-white">Estrutura do PDF selecionado:</div>
-              <div>• {draft.options.includeCover ? 'Capa Executiva Walco ativa' : 'Formato compacto direto (sem capa)'}</div>
-              <div>• Seções 1 a 10 (Identificação ao Aceite)</div>
+              <div>
+                •{' '}
+                {draft.options.includeCover
+                  ? 'Capa Executiva Walco ativa'
+                  : 'Formato compacto direto (sem capa)'}
+              </div>
+              <div>• Seções 1 a 9 (Apresentação ao Aceite)</div>
               {draft.options.includeMethodology && <div>• Metodologia de Execução (5 etapas)</div>}
-              {draft.options.includeSolarAttachment && draft.solarAttachment && (
-                <div>• Anexo Solar FV ({draft.solarAttachment.dcPowerKwp.toFixed(2)} kWp)</div>
+              {draft.options.includeSolarAttachment && draft.solarAttachment ? (
+                <div className="text-walco-green-400">
+                  • Anexo Técnico Solar completo na última página ({draft.solarAttachment.dcPowerKwp.toFixed(2)} kWp /{' '}
+                  {draft.solarAttachment.acPowerKw.toFixed(2)} kW)
+                </div>
+              ) : (
+                <div className="text-amber-300">
+                  • Anexo Técnico Solar pendente (preencha na Seção 2 ou Assistente)
+                </div>
               )}
             </div>
 
@@ -1723,7 +2708,8 @@ export function CommercialProposalModule() {
               <span>Propostas Salvas ({filteredHistory.length})</span>
             </h3>
             <p className="text-xs text-walco-graphite-600">
-              Recarregue, duplique para novos orçamentos ou emita o PDF novamente a qualquer momento.
+              Recarregue, duplique para novos orçamentos ou emita o PDF novamente a qualquer
+              momento.
             </p>
           </div>
 
@@ -1893,6 +2879,234 @@ export function CommercialProposalModule() {
           </div>
         )}
       </section>
+
+      {/* Modal: Tabela de Preços Pré-configurados */}
+      {pricingModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-walco-navy-950/70 p-4 backdrop-blur-sm">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4">
+              <div>
+                <h3 className="text-base font-bold text-walco-navy-900">
+                  Tabela de Preços Pré-configurados (Orçamento Automático)
+                </h3>
+                <p className="text-xs text-walco-graphite-600">
+                  Defina seus custos e margem padrão para gerar orçamentos instantâneos a partir do
+                  consumo (kWh/mês).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPricingModalOpen(false)}
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:text-walco-navy-900"
+                aria-label="Fechar tabela de preços"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              <div>
+                <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
+                  Modelo / Descrição Padrão do Módulo
+                </label>
+                <input
+                  type="text"
+                  value={pricingDraft.moduleName}
+                  onChange={(e) =>
+                    setPricingDraft((p) => ({ ...p, moduleName: e.target.value }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-walco-graphite-900"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
+                    Potência do Módulo (Wp)
+                  </label>
+                  <input
+                    type="number"
+                    min={250}
+                    step={5}
+                    value={pricingDraft.moduleWp}
+                    onChange={(e) =>
+                      setPricingDraft((p) => ({ ...p, moduleWp: Number(e.target.value) || 585 }))
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
+                    Custo por Módulo (R$/un)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={pricingDraft.modulePriceBrl}
+                    onChange={(e) =>
+                      setPricingDraft((p) => ({
+                        ...p,
+                        modulePriceBrl: Number(e.target.value) || 0,
+                      }))
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
+                    Inversor (R$/kW CA)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={10}
+                    value={pricingDraft.inverterPricePerKwBrl}
+                    onChange={(e) =>
+                      setPricingDraft((p) => ({
+                        ...p,
+                        inverterPricePerKwBrl: Number(e.target.value) || 0,
+                      }))
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
+                    Estrutura de Fixação (R$/módulo)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={5}
+                    value={pricingDraft.structurePricePerModuleBrl}
+                    onChange={(e) =>
+                      setPricingDraft((p) => ({
+                        ...p,
+                        structurePricePerModuleBrl: Number(e.target.value) || 0,
+                      }))
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
+                    Proteções + Cabos + String Box (R$/kWp)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={10}
+                    value={pricingDraft.bosProtectionPricePerKwpBrl}
+                    onChange={(e) =>
+                      setPricingDraft((p) => ({
+                        ...p,
+                        bosProtectionPricePerKwpBrl: Number(e.target.value) || 0,
+                      }))
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
+                    Mão de Obra Instalação (R$/módulo)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={5}
+                    value={pricingDraft.laborPricePerModuleBrl}
+                    onChange={(e) =>
+                      setPricingDraft((p) => ({
+                        ...p,
+                        laborPricePerModuleBrl: Number(e.target.value) || 0,
+                      }))
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
+                    Projeto / ART / Homologação Fixo (R$)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={50}
+                    value={pricingDraft.engineeringFixedBrl}
+                    onChange={(e) =>
+                      setPricingDraft((p) => ({
+                        ...p,
+                        engineeringFixedBrl: Number(e.target.value) || 0,
+                      }))
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
+                    Margem Comercial + Impostos (%)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={80}
+                    step={0.5}
+                    value={pricingDraft.marginAndTaxPercent}
+                    onChange={(e) =>
+                      setPricingDraft((p) => ({
+                        ...p,
+                        marginAndTaxPercent: Number(e.target.value) || 0,
+                      }))
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                onClick={() => setPricingDraft(DEFAULT_SOLAR_PRICING_CONFIG)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-walco-navy-900 hover:bg-walco-surface"
+              >
+                Restaurar Padrões
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPricingModalOpen(false)}
+                  className="rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={savingPricing}
+                  onClick={() => void handleSavePricingConfig()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-walco-navy-900 px-4 py-2 text-xs font-bold text-white hover:bg-walco-navy-800 disabled:opacity-60"
+                >
+                  {savingPricing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-walco-green-400" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5 text-walco-green-400" />
+                  )}
+                  <span>Salvar Tabela de Preços</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

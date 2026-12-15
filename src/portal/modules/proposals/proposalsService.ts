@@ -3,17 +3,29 @@ import {
   addDaysIso,
   computeProposalTotals,
   createProposalFromTemplate,
+  getCoverThemesForCategory,
+  getDefaultCoverThemeForCategory,
   todayIso,
 } from './proposalTemplates';
 import type {
+  ProposalCategory,
   ProposalDraft,
   ProposalStatus,
+  ProposalTemplateKey,
   SavedCommercialProposal,
 } from './proposalTypes';
 
 function mergeDraftPayload(record: SavedCommercialProposal): ProposalDraft {
-  const base = createProposalFromTemplate('servicos_rsd', '');
+  const category = (record.category || 'adequacao_rsd') as ProposalCategory;
+  const templateFallback: ProposalTemplateKey = category;
+  const base = createProposalFromTemplate(templateFallback, '');
   const raw = (record.payload ?? {}) as Partial<ProposalDraft>;
+  const validThemesForCategory = getCoverThemesForCategory(category).map((o) => o.key);
+  const rawTheme = raw.options?.coverTheme;
+  const safeCoverTheme =
+    rawTheme && validThemesForCategory.includes(rawTheme)
+      ? rawTheme
+      : getDefaultCoverThemeForCategory(category);
 
   return {
     ...base,
@@ -21,7 +33,7 @@ function mergeDraftPayload(record: SavedCommercialProposal): ProposalDraft {
     id: record.id,
     proposalNumber: record.proposal_number || raw.proposalNumber || base.proposalNumber,
     title: record.title || raw.title || base.title,
-    category: record.category || raw.category || base.category,
+    category,
     status: record.status || raw.status || base.status,
     issueDate: record.issue_date || raw.issueDate || base.issueDate,
     validUntil: record.valid_until || raw.validUntil || base.validUntil,
@@ -55,6 +67,7 @@ function mergeDraftPayload(record: SavedCommercialProposal): ProposalDraft {
     options: {
       ...base.options,
       ...(raw.options ?? {}),
+      coverTheme: safeCoverTheme,
     },
     scopeItems: Array.isArray(raw.scopeItems) ? raw.scopeItems : base.scopeItems,
     investmentItems: Array.isArray(raw.investmentItems)

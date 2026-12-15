@@ -98,15 +98,15 @@ export function SolarSeasonalityChart({
         <div className="flex flex-wrap items-center gap-4">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />
-            <span>Período seco (+10% a +14%)</span>
+            <span>Acima da média (≥ +6%)</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-sm bg-[#004B9B]" />
-            <span>Transição</span>
+            <span>Próximo à média</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-sm bg-walco-navy-800" />
-            <span>Período chuvoso (-10% a -12%)</span>
+            <span>Abaixo da média (≤ -6%)</span>
           </span>
         </div>
         <span className="font-semibold text-walco-navy-900">

@@ -1,4 +1,12 @@
-import { SEASONAL_MONTHS, type SeasonalMonthConfig } from './solarCities';
+import {
+  CUSTOM_CITY_KEY,
+  DAYS_IN_MONTH,
+  SEASONAL_MONTHS,
+  SOLAR_CITIES,
+  SOLAR_ORIENTATIONS,
+  type SeasonalMonthConfig,
+  type SolarOrientation,
+} from './solarCities';
 
 export type OverloadStatus = 'subdimensionado' | 'ideal' | 'limite_alto' | 'elevado';
 export type RegulatoryClass = 'microgeracao' | 'minigeracao';
@@ -39,6 +47,10 @@ export interface SolarCalculationInput {
   hsp: number;
   prPercent: number;
   tariffBrl: number;
+  cityKey?: string;
+  orientation?: SolarOrientation;
+  tiltDegrees?: number;
+  shadingLossPercent?: number;
 }
 
 export interface MonthlyGenerationPoint {
@@ -59,6 +71,10 @@ export interface SolarCalculationResult {
   overloadStatusLabel: string;
   clippingLossPercent: number;
   highOverloadAlert: boolean;
+  orientationFactor: number;
+  tiltFactor: number;
+  shadingLossPercent: number;
+  dataSourceLabel: string;
   netPrPercent: number;
   dailyKwh: number;
   monthlyKwh: number;
@@ -106,9 +122,49 @@ export function getOverloadStatus(overloadPercent: number): OverloadStatus {
   return 'elevado';
 }
 
+export function getOrientationFactor(orientation?: SolarOrientation): number {
+  if (!orientation) return 1.0;
+  return SOLAR_ORIENTATIONS.find((o) => o.key === orientation)?.factor ?? 1.0;
+}
+
+export function getTiltFactor(tiltDegrees?: number, latitude?: number): number {
+  if (tiltDegrees === undefined || tiltDegrees === null || !Number.isFinite(tiltDegrees)) {
+    return 1.0;
+  }
+  const safeTilt = Math.max(0, Math.min(60, tiltDegrees));
+  const optimalTilt = Math.min(28, Math.max(10, Math.abs(latitude ?? -16)));
+  const diff = Math.abs(safeTilt - optimalTilt);
+  const soilingPenalty = safeTilt < 5 ? 0.015 : 0;
+  return Math.max(0.9, Math.min(1.01, 1 - diff * diff * 0.000095 - soilingPenalty));
+}
+
 export function calculateSolarEstimate(input: SolarCalculationInput): SolarCalculationResult {
-  const { dcPowerKwp, acPowerKw, hsp, prPercent, tariffBrl } = input;
+  const {
+    dcPowerKwp,
+    acPowerKw,
+    hsp,
+    prPercent,
+    tariffBrl,
+    cityKey,
+    orientation = 'norte',
+    tiltDegrees,
+    shadingLossPercent = 0,
+  } = input;
+
   const safeTariff = Number.isFinite(tariffBrl) && tariffBrl >= 0 ? tariffBrl : 0;
+  const safeShading = Number.isFinite(shadingLossPercent)
+    ? Math.max(0, Math.min(50, shadingLossPercent))
+    : 0;
+  const cityObj =
+    cityKey && cityKey !== CUSTOM_CITY_KEY
+      ? SOLAR_CITIES.find((c) => c.key === cityKey) ?? null
+      : null;
+
+  const orientationFactor = getOrientationFactor(orientation);
+  const tiltFactor = getTiltFactor(tiltDegrees, cityObj?.lat);
+  const dataSourceLabel = cityObj
+    ? 'CRESESB / INPE (12 meses) + Orientação/Inclinação'
+    : 'HSP Manual + Curva Sazonal';
 
   if (
     !Number.isFinite(dcPowerKwp) ||
@@ -127,6 +183,10 @@ export function calculateSolarEstimate(input: SolarCalculationInput): SolarCalcu
       overloadStatusLabel: OVERLOAD_STATUS_META.ideal.label,
       clippingLossPercent: 0,
       highOverloadAlert: false,
+      orientationFactor,
+      tiltFactor,
+      shadingLossPercent: safeShading,
+      dataSourceLabel,
       netPrPercent: 0,
       dailyKwh: 0,
       monthlyKwh: 0,
@@ -149,17 +209,73 @@ export function calculateSolarEstimate(input: SolarCalculationInput): SolarCalcu
     };
   }
 
-  const overloadPercent = ((dcPowerKwp / acPowerKw) - 1) * 100;
+  const overloadPercent = (dcPowerKwp / acPowerKw - 1) * 100;
   const clippingLossPercent = getClippingLossPercent(overloadPercent);
   const overloadStatus = getOverloadStatus(overloadPercent);
   const highOverloadAlert = overloadPercent > 55;
 
-  const netPrRatio = (prPercent / 100) * (1 - clippingLossPercent / 100);
-  const netPrPercent = netPrRatio * 100;
+  const shadingFactor = Math.max(0.5, 1 - safeShading / 100);
+  const effectivePrRatio =
+    (prPercent / 100) *
+    (1 - clippingLossPercent / 100) *
+    orientationFactor *
+    tiltFactor *
+    shadingFactor;
+  const netPrPercent = effectivePrRatio * 100;
 
-  const dailyKwh = dcPowerKwp * hsp * netPrRatio;
-  const monthlyKwh = dailyKwh * 30;
-  const annualKwh = dailyKwh * 365;
+  let monthlySeries: MonthlyGenerationPoint[];
+  let dailyKwh: number;
+  let monthlyKwh: number;
+  let annualKwh: number;
+
+  if (cityObj) {
+    const hspRatio = cityObj.hsp > 0 ? hsp / cityObj.hsp : 1;
+    const rawMonthly = SEASONAL_MONTHS.map((_m, idx) => {
+      const monthHsp = cityObj.monthlyHsp[idx] * hspRatio;
+      const days = DAYS_IN_MONTH[idx];
+      return dcPowerKwp * monthHsp * days * effectivePrRatio;
+    });
+
+    annualKwh = rawMonthly.reduce((acc, v) => acc + v, 0);
+    monthlyKwh = annualKwh / 12;
+    dailyKwh = annualKwh / 365;
+
+    monthlySeries = SEASONAL_MONTHS.map((m, idx) => {
+      const generationKwh = rawMonthly[idx];
+      const factor = monthlyKwh > 0 ? generationKwh / monthlyKwh : 1;
+      const deltaPercent = Math.round((factor - 1) * 100);
+      const season: SeasonalMonthConfig['season'] =
+        deltaPercent >= 6 ? 'seco' : deltaPercent <= -6 ? 'chuvoso' : 'transicao';
+      return {
+        monthIndex: m.monthIndex,
+        shortLabel: m.shortLabel,
+        fullLabel: m.fullLabel,
+        factor,
+        deltaPercent,
+        season,
+        generationKwh,
+        savingsBrl: generationKwh * safeTariff,
+      };
+    });
+  } else {
+    dailyKwh = dcPowerKwp * hsp * effectivePrRatio;
+    monthlyKwh = dailyKwh * 30;
+    annualKwh = dailyKwh * 365;
+
+    monthlySeries = SEASONAL_MONTHS.map((m) => {
+      const generationKwh = monthlyKwh * m.factor;
+      return {
+        monthIndex: m.monthIndex,
+        shortLabel: m.shortLabel,
+        fullLabel: m.fullLabel,
+        factor: m.factor,
+        deltaPercent: Math.round((m.factor - 1) * 100),
+        season: m.season,
+        generationKwh,
+        savingsBrl: generationKwh * safeTariff,
+      };
+    });
+  }
 
   const monthlySavingsBrl = monthlyKwh * safeTariff;
   const annualSavingsBrl = annualKwh * safeTariff;
@@ -171,20 +287,6 @@ export function calculateSolarEstimate(input: SolarCalculationInput): SolarCalcu
       ? 'Microgeração Distribuída'
       : 'Minigeração Distribuída';
 
-  const monthlySeries: MonthlyGenerationPoint[] = SEASONAL_MONTHS.map((m) => {
-    const generationKwh = monthlyKwh * m.factor;
-    return {
-      monthIndex: m.monthIndex,
-      shortLabel: m.shortLabel,
-      fullLabel: m.fullLabel,
-      factor: m.factor,
-      deltaPercent: Math.round((m.factor - 1) * 100),
-      season: m.season,
-      generationKwh,
-      savingsBrl: generationKwh * safeTariff,
-    };
-  });
-
   return {
     isValid: true,
     overloadPercent,
@@ -192,6 +294,10 @@ export function calculateSolarEstimate(input: SolarCalculationInput): SolarCalcu
     overloadStatusLabel: OVERLOAD_STATUS_META[overloadStatus].label,
     clippingLossPercent,
     highOverloadAlert,
+    orientationFactor,
+    tiltFactor,
+    shadingLossPercent: safeShading,
+    dataSourceLabel,
     netPrPercent,
     dailyKwh,
     monthlyKwh,
@@ -259,11 +365,17 @@ export function formatWhatsappProposalSummary({
   equipment,
 }: WhatsappProposalParams): string {
   const equipmentLine = formatEquipmentSummary(equipment);
+  const orientLabel =
+    SOLAR_ORIENTATIONS.find((o) => o.key === input.orientation)?.label ?? 'Norte (0°)';
+  const tiltInfo =
+    input.tiltDegrees !== undefined ? ` • Inclinação: ${input.tiltDegrees}°` : '';
   const lines = [
     '*ESTIMATIVA DE GERAÇÃO SOLAR FOTOVOLTAICA — WALCO*',
     projectName?.trim() ? `Projeto: *${projectName.trim()}*` : '',
     clientName?.trim() ? `Cliente: ${clientName.trim()}` : '',
     `Localização: *${cityLabel}* (HSP: ${formatNumberPtBr(input.hsp, 2)} kWh/m²/dia)`,
+    `Base Solarimétrica: ${result.dataSourceLabel}`,
+    `Orientação: ${orientLabel}${tiltInfo}`,
     '',
     '*Dimensionamento Técnico:*',
     equipmentLine ? `• Equipamentos: ${equipmentLine}` : '',
@@ -271,7 +383,7 @@ export function formatWhatsappProposalSummary({
     `• Potência Nominal do Inversor (CA): *${formatNumberPtBr(input.acPowerKw, 2)} kW*`,
     `• Overload CC/CA: *${formatNumberPtBr(result.overloadPercent, 1)}%* (${result.overloadStatusLabel})`,
     `• Perda adicional por Clipping: *${formatNumberPtBr(result.clippingLossPercent, 1)}%*`,
-    `• PR Base: ${formatNumberPtBr(input.prPercent, 1)}% | PR Líquido Final: *${formatNumberPtBr(result.netPrPercent, 2)}%*`,
+    `• PR Base: ${formatNumberPtBr(input.prPercent, 1)}% | Eficiência Líquida Final: *${formatNumberPtBr(result.netPrPercent, 2)}%*`,
     `• Enquadramento (Lei 14.300): *${result.regulatoryLabel}*`,
     '',
     '*Estimativa de Geração:*',
@@ -279,9 +391,9 @@ export function formatWhatsappProposalSummary({
     `• Média Mensal: *${formatNumberPtBr(result.monthlyKwh, 0)} kWh/mês*`,
     `• Total Anual: *${formatNumberPtBr(result.annualKwh, 0)} kWh/ano*`,
     '',
-    '*Economia Financeira Estimada:*',
+    '*Estimativa de Economia Financeira:*',
     `• Tarifa considerada: ${formatCurrencyPtBr(input.tariffBrl)}/kWh`,
-    `• Economia Mensal Média: *${formatCurrencyPtBr(result.monthlySavingsBrl)}/mês*`,
+    `• Economia Mensal Estimada: *${formatCurrencyPtBr(result.monthlySavingsBrl)}/mês*`,
     `• Economia Anual Estimada: *${formatCurrencyPtBr(result.annualSavingsBrl)}/ano*`,
     '',
     '_Walco Serviços de Energia Elétrica — Soluções em Energia_',

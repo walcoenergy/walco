@@ -171,8 +171,10 @@ export function PortalLayout({
 
   return (
     <div className="flex min-h-screen bg-walco-surface text-walco-graphite-900">
-      {/* Desktop Sidebar */}
-      <aside className="hidden w-68 shrink-0 lg:block">{sidebarContent}</aside>
+      {/* Desktop Sidebar — fixa durante rolagem */}
+      <aside className="hidden w-68 shrink-0 lg:sticky lg:top-0 lg:block lg:h-screen lg:self-start">
+        {sidebarContent}
+      </aside>
 
       {/* Mobile Drawer */}
       {sidebarOpen && (
@@ -182,7 +184,7 @@ export function PortalLayout({
             onClick={() => setSidebarOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative z-10 w-72 max-w-[85vw] shadow-2xl">{sidebarContent}</aside>
+          <aside className="relative z-10 h-full w-72 max-w-[85vw] shadow-2xl">{sidebarContent}</aside>
         </div>
       )}
 

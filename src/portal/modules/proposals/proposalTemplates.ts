@@ -33,31 +33,138 @@ export const PROPOSAL_STATUS_CLASSES: Record<ProposalStatus, string> = {
   cancelada: 'border-rose-300 bg-rose-50 text-rose-900',
 };
 
-export const COVER_THEME_OPTIONS: Array<{
+export interface CoverThemeOption {
   key: ProposalCoverTheme;
+  category: ProposalCategory;
   label: string;
   description: string;
   imagePath: string;
-}> = [
+}
+
+export const COVER_THEME_OPTIONS: CoverThemeOption[] = [
+  // Energia Solar FV & BESS
   {
     key: 'bess-solar',
-    label: 'Energia Solar & BESS',
-    description: 'Usina fotovoltaica e armazenamento de energia',
+    category: 'solar_bess',
+    label: 'Solar & BESS Híbrido',
+    description: 'Usina fotovoltaica integrada com armazenamento de energia',
     imagePath: '/images/bess-solar.jpg',
   },
   {
+    key: 'solar-usina',
+    category: 'solar_bess',
+    label: 'Usina Solar de Solo',
+    description: 'Arranjos fotovoltaicos comerciais e industriais em solo',
+    imagePath: '/images/cover-solar-usina.jpg',
+  },
+  {
+    key: 'solar-telhado',
+    category: 'solar_bess',
+    label: 'Usina Solar em Cobertura',
+    description: 'Sistema fotovoltaico em telhado corporativo e industrial',
+    imagePath: '/images/cover-solar-telhado.jpg',
+  },
+
+  // Adequação Técnica & RSD
+  {
+    key: 'rsd-emergencia',
+    category: 'adequacao_rsd',
+    label: 'Botoeira de Emergência RSD',
+    description: 'Acionamento externo de desligamento rápido junto aos inversores',
+    imagePath: '/images/cover-rsd-emergencia.jpg',
+  },
+  {
+    key: 'rsd-controlbox',
+    category: 'adequacao_rsd',
+    label: 'ControlBox & Proteção CC',
+    description: 'Transmissor ControlBox e proteções integradas de desligamento',
+    imagePath: '/images/cover-rsd-controlbox.jpg',
+  },
+  {
+    key: 'rsd-arranjo',
+    category: 'adequacao_rsd',
+    label: 'Módulos RSD & Cabeamento',
+    description: 'Adequação de arranjos em cobertura às normas NBR 16690',
+    imagePath: '/images/cover-rsd-arranjo.jpg',
+  },
+
+  // Serviços & Instalações Elétricas
+  {
     key: 'hero-engenharia',
-    label: 'Engenharia Elétrica Premium',
-    description: 'Painéis, controle e soluções corporativas',
+    category: 'servicos_eletricos',
+    label: 'Engenharia & Painéis',
+    description: 'Sistemas de proteção, controle e distribuição em baixa tensão',
     imagePath: '/images/hero-engenharia.jpg',
   },
   {
+    key: 'engenharia-qgbt',
+    category: 'servicos_eletricos',
+    label: 'QGBT Industrial',
+    description: 'Quadros gerais de baixa tensão e barramentos organizados',
+    imagePath: '/images/cover-engenharia-qgbt.jpg',
+  },
+  {
+    key: 'servicos-instalacao',
+    category: 'servicos_eletricos',
+    label: 'Sala Técnica & Execução',
+    description: 'Montagem elétrica, eletrodutos e infraestrutura corporativa',
+    imagePath: '/images/cover-servicos-instalacao.jpg',
+  },
+
+  // Projetos Elétricos & Laudos
+  {
+    key: 'engenharia-projeto',
+    category: 'projetos_laudos',
+    label: 'Projetos & Diagramas',
+    description: 'Diagramas unifilares, memoriais descritivos e engenharia',
+    imagePath: '/images/cover-engenharia-projeto.jpg',
+  },
+  {
+    key: 'projetos-termografia',
+    category: 'projetos_laudos',
+    label: 'Laudo Termográfico & NR-10',
+    description: 'Inspeção termográfica, medições e laudos de conformidade',
+    imagePath: '/images/cover-projetos-termografia.jpg',
+  },
+  {
+    key: 'projetos-memorial',
+    category: 'projetos_laudos',
+    label: 'Estudos Técnicos & ART',
+    description: 'Documentação técnica, levantamentos e memorial de cálculo',
+    imagePath: '/images/cover-projetos-memorial.jpg',
+  },
+
+  // Infraestrutura & Subestações
+  {
     key: 'engenharia-infra',
-    label: 'Infraestrutura & Subestações',
-    description: 'Instalações industriais e média tensão',
+    category: 'infraestrutura',
+    label: 'Infraestrutura Industrial',
+    description: 'Instalações elétricas industriais de médio e grande porte',
     imagePath: '/images/engenharia-infra.jpg',
   },
+  {
+    key: 'infra-subestacao',
+    category: 'infraestrutura',
+    label: 'Subestação Média Tensão',
+    description: 'Cabines primárias, transformadores e sistemas de proteção',
+    imagePath: '/images/cover-infra-subestacao.jpg',
+  },
+  {
+    key: 'infra-eletrocalhas',
+    category: 'infraestrutura',
+    label: 'Leitos & Eletrocalhas',
+    description: 'Distribuição elétrica industrial e cabeamento estruturado',
+    imagePath: '/images/cover-infra-eletrocalhas.jpg',
+  },
 ];
+
+export function getCoverThemesForCategory(category: ProposalCategory): CoverThemeOption[] {
+  return COVER_THEME_OPTIONS.filter((opt) => opt.category === category);
+}
+
+export function getDefaultCoverThemeForCategory(category: ProposalCategory): ProposalCoverTheme {
+  return getCoverThemesForCategory(category)[0]?.key ?? 'hero-engenharia';
+}
 
 export interface WalcoMethodologyStep {
   step: string;
@@ -392,7 +499,7 @@ export function createProposalFromTemplate(
       closingMessage: 'Obrigado pela oportunidade. Será um prazer atender a sua empresa.',
       options: {
         includeCover: true,
-        coverTheme: 'engenharia-infra',
+        coverTheme: 'engenharia-projeto',
         includeMethodology: false,
         includeSolarAttachment: false,
         showAmountInWords: true,
@@ -401,7 +508,242 @@ export function createProposalFromTemplate(
     };
   }
 
-  // Padrão 'servicos_rsd' (Estrutura prática da proposta atual com identidade Walco)
+  if (templateKey === 'servicos_eletricos') {
+    return {
+      proposalNumber: generateProposalNumber(seqHint),
+      title: 'Execução de Serviços Elétricos, Montagem de Quadros e Adequações Normativas',
+      subtitle: 'Fornecimento de materiais elétricos, infraestrutura de proteção e comissionamento',
+      category: 'servicos_eletricos',
+      status: 'rascunho',
+      issueDate,
+      validUntil,
+      client: {
+        name: '',
+        contactName: '',
+        document: '',
+        phone: '',
+        email: '',
+        address: '',
+      },
+      presentationText:
+        'A Walco Serviços de Energia Elétrica apresenta esta proposta comercial para fornecimento de materiais elétricos e execução técnica especializada em baixa tensão, assegurando confiabilidade operacional, proteção de circuitos e plena conformidade com as normas ABNT NBR 5410, NBR 5419 e NR-10.',
+      scopeItems: [
+        {
+          id: nextId('sc'),
+          description: 'Montagem / Readequação de Quadro de Distribuição (QGBT / QDC)',
+          unit: 'cj',
+          quantity: '1',
+          included: false,
+          unitPriceBrl: 0,
+          notes: 'Disjuntores, DPS, barramento e identificação técnica',
+        },
+        {
+          id: nextId('sc'),
+          description: 'Infraestrutura Elétrica, Eletrodutos, Eletrocalhas e Cabeamento',
+          unit: 'cj',
+          quantity: '1',
+          included: false,
+          unitPriceBrl: 0,
+          notes: 'Dimensionamento conforme levantamento em campo',
+        },
+        {
+          id: nextId('sc'),
+          description: 'Sistema de Aterramento, Equipotencialização e Proteção contra Surtos',
+          unit: 'cj',
+          quantity: '1',
+          included: false,
+          unitPriceBrl: 0,
+          notes: 'Testes de continuidade e resistência de aterramento',
+        },
+        {
+          id: nextId('sc'),
+          description: 'Mão de Obra Especializada (NR-10), Testes e Comissionamento',
+          unit: 'serv',
+          quantity: '1',
+          included: true,
+          unitPriceBrl: 0,
+          notes: 'Entrega técnica com relatório de inspeção e checklist',
+        },
+      ],
+      execution: {
+        estimatedTerm: '15 dias úteis após aprovação e disponibilização dos materiais',
+        expectedStart: 'Imediatamente após aprovação técnica e pagamento inicial',
+        siteLocation: 'Conforme endereço da unidade do cliente',
+        conditions:
+          'Acesso liberado às áreas técnicas e quadros elétricos, com janelas programadas de desligamento quando necessário.',
+      },
+      pricingMode: 'grouped',
+      investmentItems: [
+        {
+          id: nextId('inv'),
+          description: 'Materiais Elétricos, Dispositivos de Proteção e Quadros',
+          quantity: '1',
+          valueBrl: 0,
+        },
+        {
+          id: nextId('inv'),
+          description: 'Infraestrutura de Encaminhamento (eletrodutos, suportes e fixações)',
+          quantity: '1',
+          valueBrl: 0,
+        },
+        {
+          id: nextId('inv'),
+          description: 'Mão de Obra Especializada, Comissionamento e Impostos',
+          quantity: '1',
+          valueBrl: 0,
+        },
+      ],
+      discountType: 'brl',
+      discountValue: 0,
+      payment: {
+        condition:
+          'Materiais à vista ou parcelamento acordado; mão de obra 50% no início e 50% na entrega técnica.',
+        billingInfo: 'A informar após o aceite formal da proposta.',
+        showFinancingNote: false,
+      },
+      warrantyText:
+        'Os serviços executados possuem garantia de 12 meses a contar da entrega técnica. Materiais e equipamentos possuem garantia oficial dos respectivos fabricantes conforme condições técnicas e legislação aplicável.',
+      responsibilities: {
+        walco:
+          'Executar os serviços descritos no escopo com equipe habilitada (NR-10 / NR-35), utilizar ferramental adequado e entregar os circuitos testados e identificados.',
+        client:
+          'Garantir acesso ao local, autorizações operacionais e janelas programadas de desligamento para intervenções seguras.',
+        exclusions:
+          'Serviços civis de alvenaria, pintura ou substituição de equipamentos pré-existentes com defeito não previstos neste escopo.',
+      },
+      generalNotesText:
+        'Esta proposta contempla exclusivamente os itens descritos. Alterações de escopo ou quantitativos apuradas em campo serão alinhadas previamente mediante aprovação formal.',
+      issuer: baseIssuer,
+      closingMessage: 'Obrigado pela oportunidade. Será um prazer atender a sua empresa.',
+      options: {
+        includeCover: true,
+        coverTheme: 'hero-engenharia',
+        includeMethodology: true,
+        includeSolarAttachment: false,
+        showAmountInWords: true,
+      },
+      solarAttachment: null,
+    };
+  }
+
+  if (templateKey === 'infraestrutura') {
+    return {
+      proposalNumber: generateProposalNumber(seqHint),
+      title: 'Infraestrutura Elétrica Industrial, Leitos de Cabos e Subestação de Média Tensão',
+      subtitle: 'Engenharia, montagem eletromecânica, proteção em média tensão e comissionamento',
+      category: 'infraestrutura',
+      status: 'rascunho',
+      issueDate,
+      validUntil,
+      client: {
+        name: '',
+        contactName: '',
+        document: '',
+        phone: '',
+        email: '',
+        address: '',
+      },
+      presentationText:
+        'A Walco Serviços de Energia Elétrica apresenta esta proposta técnica e comercial para implantação e adequação de infraestrutura elétrica industrial e subestações de média tensão, atendendo integralmente às normas ABNT NBR 14039, NBR 5410 e NR-10.',
+      scopeItems: [
+        {
+          id: nextId('sc'),
+          description: 'Infraestrutura Pesada com Eletrocalhas, Leitos e Eletrodutos Galvanizados',
+          unit: 'cj',
+          quantity: '1',
+          included: false,
+          unitPriceBrl: 0,
+          notes: 'Suportação estrutural e roteamento técnico',
+        },
+        {
+          id: nextId('sc'),
+          description: 'Adequação / Manutenção e Proteção de Cabine Primária e Subestação',
+          unit: 'serv',
+          quantity: '1',
+          included: false,
+          unitPriceBrl: 0,
+          notes: 'Ensaios de proteção, relés, isolação e limpeza técnica',
+        },
+        {
+          id: nextId('sc'),
+          description: 'Interligação de Alimentadores Principais e Barramentos',
+          unit: 'cj',
+          quantity: '1',
+          included: false,
+          unitPriceBrl: 0,
+          notes: 'Terminais prensados, torqueamento e termografia inicial',
+        },
+        {
+          id: nextId('sc'),
+          description: 'Documentação As-Built, ART e Comissionamento Final',
+          unit: 'serv',
+          quantity: '1',
+          included: true,
+          unitPriceBrl: 0,
+          notes: 'Emissão de relatório técnico de entrega',
+        },
+      ],
+      execution: {
+        estimatedTerm: '25 dias úteis após aprovação e entrega dos equipamentos principais',
+        expectedStart: 'Imediatamente após aprovação técnica e cronograma de paradas',
+        siteLocation: 'Planta / Unidade industrial do cliente',
+        conditions:
+          'Integração de segurança do trabalho, liberação de área e desligamento programado junto à operação.',
+      },
+      pricingMode: 'grouped',
+      investmentItems: [
+        {
+          id: nextId('inv'),
+          description: 'Equipamentos de Média/Baixa Tensão e Proteções',
+          quantity: '1',
+          valueBrl: 0,
+        },
+        {
+          id: nextId('inv'),
+          description: 'Materiais de Infraestrutura Industrial e Alimentadores',
+          quantity: '1',
+          valueBrl: 0,
+        },
+        {
+          id: nextId('inv'),
+          description: 'Engenharia, ART, Montagem Eletromecânica e Comissionamento',
+          quantity: '1',
+          valueBrl: 0,
+        },
+      ],
+      discountType: 'brl',
+      discountValue: 0,
+      payment: {
+        condition: 'Condições comerciais por medição / marcos de entrega conforme contrato.',
+        billingInfo: 'A informar após o aceite formal da proposta.',
+        showFinancingNote: false,
+      },
+      warrantyText:
+        'Garantia de 12 meses para serviços executados pela Walco; equipamentos fornecidos seguem a garantia oficial dos fabricantes.',
+      responsibilities: {
+        walco:
+          'Executar o escopo com equipe qualificada (NR-10 / SEP / NR-35), entregar documentação As-Built, ART e ensaios de comissionamento.',
+        client:
+          'Viabilizar liberações de segurança, janelas de desligamento programado e pontos de apoio em planta.',
+        exclusions:
+          'Obras civis pesadas, locação de guindastes especiais não especificados ou reparos em ativos pré-existentes defeituosos.',
+      },
+      generalNotesText:
+        'Proposta elaborada para atendimento técnico em planta industrial, válida até a data informada.',
+      issuer: baseIssuer,
+      closingMessage: 'Obrigado pela oportunidade. Será um prazer atender a sua empresa.',
+      options: {
+        includeCover: true,
+        coverTheme: 'engenharia-infra',
+        includeMethodology: true,
+        includeSolarAttachment: false,
+        showAmountInWords: true,
+      },
+      solarAttachment: null,
+    };
+  }
+
+  // Padrão 'adequacao_rsd' (Estrutura prática de adequação Rapid Shutdown com identidade Walco)
   return {
     proposalNumber: generateProposalNumber(seqHint),
     title: 'Instalação de Sistema de Desligamento Rápido (RSD) e Adequação Elétrica',
@@ -501,7 +843,7 @@ export function createProposalFromTemplate(
     closingMessage: 'Obrigado pela oportunidade. Será um prazer atender a sua empresa.',
     options: {
       includeCover: true,
-      coverTheme: 'hero-engenharia',
+      coverTheme: 'rsd-emergencia',
       includeMethodology: false,
       includeSolarAttachment: false,
       showAmountInWords: true,

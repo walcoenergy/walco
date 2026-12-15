@@ -20,7 +20,12 @@ import {
   Zap,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { CUSTOM_CITY_KEY, SOLAR_CITIES } from './solarCities';
+import {
+  CUSTOM_CITY_KEY,
+  SOLAR_CITIES,
+  SOLAR_ORIENTATIONS,
+  type SolarOrientation,
+} from './solarCities';
 import {
   calculateEquipmentTotals,
   calculateSolarEstimate,
@@ -47,6 +52,8 @@ interface DraftState {
   acPowerRaw: string;
   cityKey: string;
   customHspRaw: string;
+  orientation: SolarOrientation;
+  tiltDegreesRaw: string;
   prPercent: number;
   tariffRaw: string;
   modulePowerWpRaw: string;
@@ -64,6 +71,8 @@ const DEFAULT_DRAFT: DraftState = {
   acPowerRaw: '',
   cityKey: SOLAR_CITIES[0].key,
   customHspRaw: SOLAR_CITIES[0].hsp.toFixed(2),
+  orientation: 'norte',
+  tiltDegreesRaw: '15',
   prPercent: 79,
   tariffRaw: '1.10',
   modulePowerWpRaw: '',
@@ -137,6 +146,8 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
   const [acPowerRaw, setAcPowerRaw] = useState(initialDraft.acPowerRaw);
   const [cityKey, setCityKey] = useState<string>(initialDraft.cityKey);
   const [customHspRaw, setCustomHspRaw] = useState(initialDraft.customHspRaw);
+  const [orientation, setOrientation] = useState<SolarOrientation>(initialDraft.orientation);
+  const [tiltDegreesRaw, setTiltDegreesRaw] = useState(initialDraft.tiltDegreesRaw);
 
   // Open by default: Performance Ratio + Average Tariff (R$ 1,10/kWh)
   const [prPercent, setPrPercent] = useState<number>(initialDraft.prPercent);
@@ -172,6 +183,8 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
         acPowerRaw,
         cityKey,
         customHspRaw,
+        orientation,
+        tiltDegreesRaw,
         prPercent,
         tariffRaw,
         modulePowerWpRaw,
@@ -190,6 +203,8 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
     acPowerRaw,
     cityKey,
     customHspRaw,
+    orientation,
+    tiltDegreesRaw,
     prPercent,
     tariffRaw,
     modulePowerWpRaw,
@@ -231,8 +246,11 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
       hsp: effectiveHsp,
       prPercent,
       tariffBrl: parseDecimalInput(tariffRaw),
+      cityKey,
+      orientation,
+      tiltDegrees: parseDecimalInput(tiltDegreesRaw) || 15,
     }),
-    [dcPowerRaw, acPowerRaw, effectiveHsp, prPercent, tariffRaw]
+    [dcPowerRaw, acPowerRaw, effectiveHsp, prPercent, tariffRaw, cityKey, orientation, tiltDegreesRaw]
   );
 
   const result = useMemo(() => calculateSolarEstimate(calculationInput), [calculationInput]);
@@ -292,6 +310,8 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
     setAcPowerRaw(DEFAULT_DRAFT.acPowerRaw);
     setCityKey(DEFAULT_DRAFT.cityKey);
     setCustomHspRaw(DEFAULT_DRAFT.customHspRaw);
+    setOrientation(DEFAULT_DRAFT.orientation);
+    setTiltDegreesRaw(DEFAULT_DRAFT.tiltDegreesRaw);
     setPrPercent(DEFAULT_DRAFT.prPercent);
     setTariffRaw(DEFAULT_DRAFT.tariffRaw);
     setModulePowerWpRaw(DEFAULT_DRAFT.modulePowerWpRaw);
@@ -804,6 +824,49 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
                 </div>
               )}
 
+              {/* Orientation & Tilt (CRESESB / PVsyst alignment) */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="solar-orientation"
+                    className="block text-xs font-semibold tracking-wide text-walco-navy-900 uppercase"
+                  >
+                    Orientação do Telhado
+                  </label>
+                  <select
+                    id="solar-orientation"
+                    value={orientation}
+                    onChange={(e) => setOrientation(e.target.value as SolarOrientation)}
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-walco-navy-900 focus:border-walco-navy-600 focus:outline-none"
+                  >
+                    {SOLAR_ORIENTATIONS.map((o) => (
+                      <option key={o.key} value={o.key}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="solar-tilt"
+                    className="block text-xs font-semibold tracking-wide text-walco-navy-900 uppercase"
+                  >
+                    Inclinação (°)
+                  </label>
+                  <input
+                    id="solar-tilt"
+                    type="number"
+                    min="0"
+                    max="45"
+                    step="1"
+                    value={tiltDegreesRaw}
+                    onChange={(e) => setTiltDegreesRaw(e.target.value)}
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-walco-navy-900 focus:border-walco-navy-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+
               {/* Open by default: Performance Ratio & Average Energy Tariff */}
               <div className="space-y-4 rounded-xl border border-slate-200 bg-walco-surface/60 p-4">
                 <div className="text-xs font-bold tracking-wider text-walco-navy-900 uppercase">
@@ -896,7 +959,8 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
                     PR Líquido Final:{' '}
                     <strong className="text-white">{formatNumber(result.netPrPercent, 2)}%</strong>{' '}
                     (Base {formatNumber(prPercent, 1)}% −{' '}
-                    {formatNumber(result.clippingLossPercent, 1)}% clipping)
+                    {formatNumber(result.clippingLossPercent, 1)}% clipping •{' '}
+                    {Math.round(result.orientationFactor * result.tiltFactor * 100)}% orient./incl.)
                   </>
                 ) : (
                   'Informe a potência dos módulos e do inversor para calcular.'
@@ -995,8 +1059,8 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
                   Sazonalidade Mensal Estimada (Jan a Dez)
                 </h3>
                 <p className="text-xs text-walco-graphite-600">
-                  Projeção mensal ponderada considerando estação seca (Jul–Out) e período chuvoso
-                  (Dez–Mar).
+                  Base solarimétrica: <strong>{result.dataSourceLabel}</strong> — considerando dias
+                  reais de cada mês e fatores de azimute/inclinação.
                 </p>
               </div>
             </div>
