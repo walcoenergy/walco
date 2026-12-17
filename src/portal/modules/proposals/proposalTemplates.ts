@@ -1,5 +1,7 @@
 import { COMPANY_CONFIG } from '../../../config/company';
 import type {
+  KanbanStageColor,
+  KanbanStageRecord,
   ProposalCategory,
   ProposalCoverTheme,
   ProposalDraft,
@@ -17,21 +19,150 @@ export const PROPOSAL_CATEGORY_LABELS: Record<ProposalCategory, string> = {
   infraestrutura: 'Infraestrutura & Subestações',
 };
 
-export const PROPOSAL_STATUS_LABELS: Record<ProposalStatus, string> = {
-  rascunho: 'Rascunho',
-  enviada: 'Enviada',
-  aprovada: 'Aprovada',
-  revisao: 'Em Revisão',
-  cancelada: 'Cancelada',
+export const KANBAN_STAGE_COLOR_STYLES: Record<
+  KanbanStageColor,
+  { badge: string; topBar: string; dot: string; label: string }
+> = {
+  sky: {
+    badge: 'border-sky-300 bg-sky-50 text-sky-900',
+    topBar: 'bg-sky-500',
+    dot: 'bg-sky-500',
+    label: 'Azul Céu',
+  },
+  indigo: {
+    badge: 'border-indigo-300 bg-indigo-50 text-indigo-900',
+    topBar: 'bg-indigo-500',
+    dot: 'bg-indigo-500',
+    label: 'Índigo',
+  },
+  violet: {
+    badge: 'border-violet-300 bg-violet-50 text-violet-900',
+    topBar: 'bg-violet-500',
+    dot: 'bg-violet-500',
+    label: 'Violeta',
+  },
+  blue: {
+    badge: 'border-blue-300 bg-blue-50 text-blue-900',
+    topBar: 'bg-blue-600',
+    dot: 'bg-blue-600',
+    label: 'Azul Real',
+  },
+  emerald: {
+    badge: 'border-emerald-300 bg-emerald-50 text-emerald-900',
+    topBar: 'bg-emerald-500',
+    dot: 'bg-emerald-500',
+    label: 'Esmeralda',
+  },
+  teal: {
+    badge: 'border-teal-300 bg-teal-50 text-teal-900',
+    topBar: 'bg-teal-500',
+    dot: 'bg-teal-500',
+    label: 'Turquesa',
+  },
+  cyan: {
+    badge: 'border-cyan-300 bg-cyan-50 text-cyan-900',
+    topBar: 'bg-cyan-500',
+    dot: 'bg-cyan-500',
+    label: 'Ciano',
+  },
+  amber: {
+    badge: 'border-amber-300 bg-amber-50 text-amber-900',
+    topBar: 'bg-amber-500',
+    dot: 'bg-amber-500',
+    label: 'Âmbar',
+  },
+  orange: {
+    badge: 'border-orange-300 bg-orange-50 text-orange-900',
+    topBar: 'bg-orange-500',
+    dot: 'bg-orange-500',
+    label: 'Laranja',
+  },
+  lime: {
+    badge: 'border-walco-green-500/40 bg-walco-green-500/15 text-walco-green-800',
+    topBar: 'bg-walco-green-500',
+    dot: 'bg-walco-green-500',
+    label: 'Verde Walco',
+  },
+  rose: {
+    badge: 'border-rose-300 bg-rose-50 text-rose-900',
+    topBar: 'bg-rose-500',
+    dot: 'bg-rose-500',
+    label: 'Vermelho / Perda',
+  },
+  slate: {
+    badge: 'border-slate-300 bg-slate-100 text-walco-graphite-900',
+    topBar: 'bg-slate-500',
+    dot: 'bg-slate-500',
+    label: 'Grafite',
+  },
 };
 
-export const PROPOSAL_STATUS_CLASSES: Record<ProposalStatus, string> = {
-  rascunho: 'border-slate-300 bg-slate-100 text-walco-graphite-900',
-  enviada: 'border-blue-300 bg-blue-50 text-blue-900',
-  aprovada: 'border-walco-green-500/40 bg-walco-green-500/15 text-walco-green-800',
-  revisao: 'border-amber-300 bg-amber-50 text-amber-900',
-  cancelada: 'border-rose-300 bg-rose-50 text-rose-900',
-};
+export const DEFAULT_KANBAN_STAGES: KanbanStageRecord[] = [
+  { slug: 'cliente_novo', title: 'Cliente Novo', color_token: 'sky', sort_order: 10, is_loss_stage: false, is_active: true },
+  { slug: 'em_orcamento', title: 'Em Orçamento', color_token: 'indigo', sort_order: 20, is_loss_stage: false, is_active: true },
+  { slug: 'orcamento_feito', title: 'Orçamento Feito', color_token: 'violet', sort_order: 30, is_loss_stage: false, is_active: true },
+  { slug: 'orcamento_enviado', title: 'Orçamento Enviado', color_token: 'blue', sort_order: 40, is_loss_stage: false, is_active: true },
+  { slug: 'fechado', title: 'Fechado', color_token: 'emerald', sort_order: 50, is_loss_stage: false, is_active: true },
+  { slug: 'faturamento', title: 'Faturamento', color_token: 'teal', sort_order: 60, is_loss_stage: false, is_active: true },
+  { slug: 'em_projeto', title: 'Em Projeto', color_token: 'cyan', sort_order: 70, is_loss_stage: false, is_active: true },
+  { slug: 'em_transporte', title: 'Em Transporte', color_token: 'amber', sort_order: 80, is_loss_stage: false, is_active: true },
+  { slug: 'em_instalacao', title: 'Em Instalação', color_token: 'orange', sort_order: 90, is_loss_stage: false, is_active: true },
+  { slug: 'homologacao', title: 'Homologação', color_token: 'lime', sort_order: 100, is_loss_stage: false, is_active: true },
+  { slug: 'perdido', title: 'Perdido', color_token: 'rose', sort_order: 110, is_loss_stage: true, is_active: true },
+];
+
+export const QUICK_CHECKLIST_SUGGESTIONS: string[] = [
+  'Visita técnica realizada',
+  'Fatura de energia coletada',
+  'Orçamento validado com cliente',
+  'ART / projeto emitido',
+  'Material entregue na obra',
+  'Vistoria e homologação concluída',
+];
+
+export const PROPOSAL_STATUS_LABELS: Record<string, string> = Object.fromEntries(
+  DEFAULT_KANBAN_STAGES.map((st) => [st.slug, st.title])
+);
+
+export const PROPOSAL_STATUS_CLASSES: Record<string, string> = Object.fromEntries(
+  DEFAULT_KANBAN_STAGES.map((st) => [st.slug, KANBAN_STAGE_COLOR_STYLES[st.color_token].badge])
+);
+
+export function normalizeProposalStageSlug(raw: string | null | undefined): ProposalStatus {
+  const s = (raw ?? '').trim();
+  if (!s) return 'em_orcamento';
+  if (s === 'rascunho' || s === 'revisao') return 'em_orcamento';
+  if (s === 'enviada') return 'orcamento_enviado';
+  if (s === 'aprovada') return 'fechado';
+  if (s === 'cancelada') return 'perdido';
+  return s;
+}
+
+export function getStageLabel(
+  status: ProposalStatus,
+  stages: KanbanStageRecord[] = DEFAULT_KANBAN_STAGES
+): string {
+  const normalized = normalizeProposalStageSlug(status);
+  return (
+    stages.find((s) => s.slug === normalized)?.title ??
+    PROPOSAL_STATUS_LABELS[normalized] ??
+    normalized
+  );
+}
+
+export function getStageBadgeClass(
+  status: ProposalStatus,
+  stages: KanbanStageRecord[] = DEFAULT_KANBAN_STAGES
+): string {
+  const normalized = normalizeProposalStageSlug(status);
+  const found = stages.find((s) => s.slug === normalized);
+  if (found) {
+    return (
+      KANBAN_STAGE_COLOR_STYLES[found.color_token]?.badge ?? KANBAN_STAGE_COLOR_STYLES.slate.badge
+    );
+  }
+  return PROPOSAL_STATUS_CLASSES[normalized] ?? KANBAN_STAGE_COLOR_STYLES.slate.badge;
+}
 
 export interface CoverThemeOption {
   key: ProposalCoverTheme;
@@ -264,7 +395,7 @@ export function createProposalFromTemplate(
       title: 'Sistema Fotovoltaico Conectado à Rede (On-Grid) e Solução Energética',
       subtitle: 'Consultoria técnica, fornecimento de equipamentos, instalação e homologação',
       category: 'solar_bess',
-      status: 'rascunho',
+      status: 'em_orcamento',
       issueDate,
       validUntil,
       client: {
@@ -409,7 +540,7 @@ export function createProposalFromTemplate(
       title: 'Elaboração de Projeto Elétrico, Laudo Técnico e Documentação de Engenharia',
       subtitle: 'Levantamento em campo, memoriais, diagramas técnicos e ART',
       category: 'projetos_laudos',
-      status: 'rascunho',
+      status: 'em_orcamento',
       issueDate,
       validUntil,
       client: {
@@ -514,7 +645,7 @@ export function createProposalFromTemplate(
       title: 'Execução de Serviços Elétricos, Montagem de Quadros e Adequações Normativas',
       subtitle: 'Fornecimento de materiais elétricos, infraestrutura de proteção e comissionamento',
       category: 'servicos_eletricos',
-      status: 'rascunho',
+      status: 'em_orcamento',
       issueDate,
       validUntil,
       client: {
@@ -632,7 +763,7 @@ export function createProposalFromTemplate(
       title: 'Infraestrutura Elétrica Industrial, Leitos de Cabos e Subestação de Média Tensão',
       subtitle: 'Engenharia, montagem eletromecânica, proteção em média tensão e comissionamento',
       category: 'infraestrutura',
-      status: 'rascunho',
+      status: 'em_orcamento',
       issueDate,
       validUntil,
       client: {
@@ -749,7 +880,7 @@ export function createProposalFromTemplate(
     title: 'Instalação de Sistema de Desligamento Rápido (RSD) e Adequação Elétrica',
     subtitle: 'Fornecimento de equipamentos, infraestrutura de interligação e execução técnica',
     category: 'adequacao_rsd',
-    status: 'rascunho',
+    status: 'em_orcamento',
     issueDate,
     validUntil,
     client: {

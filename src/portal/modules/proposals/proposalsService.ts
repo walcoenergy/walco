@@ -3,17 +3,37 @@ import {
   addDaysIso,
   computeProposalTotals,
   createProposalFromTemplate,
+  DEFAULT_KANBAN_STAGES,
   getCoverThemesForCategory,
   getDefaultCoverThemeForCategory,
+  normalizeProposalStageSlug,
+  PROPOSAL_CATEGORY_LABELS,
   todayIso,
 } from './proposalTemplates';
 import type {
+  KanbanStageColor,
+  KanbanStageRecord,
+  ProposalActivityNote,
+  ProposalAssigneeOption,
   ProposalCategory,
+  ProposalChecklistItem,
   ProposalDraft,
   ProposalStatus,
   ProposalTemplateKey,
   SavedCommercialProposal,
 } from './proposalTypes';
+
+function normalizeRecord(rawRec: SavedCommercialProposal): SavedCommercialProposal {
+  return {
+    ...rawRec,
+    status: normalizeProposalStageSlug(rawRec.status),
+    assigned_to: rawRec.assigned_to ?? null,
+    stage_order: Number(rawRec.stage_order) || 0,
+    loss_reason: rawRec.loss_reason ?? null,
+    checklist: Array.isArray(rawRec.checklist) ? rawRec.checklist : [],
+    activity_notes: Array.isArray(rawRec.activity_notes) ? rawRec.activity_notes : [],
+  };
+}
 
 function mergeDraftPayload(record: SavedCommercialProposal): ProposalDraft {
   const category = (record.category || 'adequacao_rsd') as ProposalCategory;
@@ -34,7 +54,9 @@ function mergeDraftPayload(record: SavedCommercialProposal): ProposalDraft {
     proposalNumber: record.proposal_number || raw.proposalNumber || base.proposalNumber,
     title: record.title || raw.title || base.title,
     category,
-    status: record.status || raw.status || base.status,
+    status: normalizeProposalStageSlug(record.status || raw.status || base.status),
+    assignedTo: record.assigned_to ?? raw.assignedTo ?? null,
+    lossReason: record.loss_reason ?? raw.lossReason ?? null,
     issueDate: record.issue_date || raw.issueDate || base.issueDate,
     validUntil: record.valid_until || raw.validUntil || base.validUntil,
     pricingMode: record.pricing_mode || raw.pricingMode || base.pricingMode,
@@ -79,6 +101,152 @@ function mergeDraftPayload(record: SavedCommercialProposal): ProposalDraft {
 
 export { mergeDraftPayload };
 
+// ---------------------------------------------------------------------------
+// ETAPAS DO KANBAN ESTILO TRELLO (Dinâmicas por Admin)
+// ---------------------------------------------------------------------------
+export async function listKanbanStages(): Promise<{
+  data: KanbanStageRecord[];
+  error: string | null;
+}> {
+  if (!supabase) {
+    return { data: DEFAULT_KANBAN_STAGES, error: null };
+  }
+
+  const { data, error } = await supabase
+    .from('proposal_kanban_stages')
+    .select('slug, title, color_token, sort_order, is_loss_stage, is_active')
+    .eq('is_active', true)
+    .order('sort_order', { ascending: true });
+
+  if (error || !data || data.length === 0) {
+    return {
+      data: DEFAULT_KANBAN_STAGES,
+      error: error ? error.message : null,
+    };
+  }
+
+  return { data: data as KanbanStageRecord[], error: null };
+}
+
+function makeStageSlug(title: string): string {
+  const base = title
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 32);
+  const rand = Math.random().toString(36).slice(2, 6);
+  return `${base || 'etapa'}_${rand}`;
+}
+
+export async function createKanbanStage(input: {
+  title: string;
+  color_token: KanbanStageColor;
+  is_loss_stage: boolean;
+  sort_order: number;
+}): Promise<{ item: KanbanStageRecord | null; error: string | null }> {
+  if (!supabase) {
+    return { item: null, error: 'Conexão Supabase não configurada.' };
+  }
+
+  const slug = makeStageSlug(input.title);
+  const { data, error } = await supabase
+    .from('proposal_kanban_stages')
+    .insert({
+      slug,
+      title: input.title.trim(),
+      color_token: input.color_token,
+      is_loss_stage: input.is_loss_stage,
+      sort_order: input.sort_order,
+      is_active: true,
+    })
+    .select('slug, title, color_token, sort_order, is_loss_stage, is_active')
+    .single<KanbanStageRecord>();
+
+  return { item: data ?? null, error: error?.message ?? null };
+}
+
+export async function updateKanbanStage(
+  slug: string,
+  patch: Partial<Pick<KanbanStageRecord, 'title' | 'color_token' | 'is_loss_stage' | 'sort_order' | 'is_active'>>
+): Promise<{ error: string | null }> {
+  if (!supabase) {
+    return { error: 'Conexão Supabase não configurada.' };
+  }
+
+  const { error } = await supabase
+    .from('proposal_kanban_stages')
+    .update(patch)
+    .eq('slug', slug);
+
+  return { error: error?.message ?? null };
+}
+
+export async function reorderKanbanStages(orderedSlugs: string[]): Promise<{ error: string | null }> {
+  if (!supabase) {
+    return { error: 'Conexão Supabase não configurada.' };
+  }
+
+  const updates = orderedSlugs.map((slug, idx) =>
+    supabase!
+      .from('proposal_kanban_stages')
+      .update({ sort_order: (idx + 1) * 10 })
+      .eq('slug', slug)
+  );
+  const results = await Promise.all(updates);
+  const failed = results.find((r) => r.error);
+  return { error: failed?.error?.message ?? null };
+}
+
+export async function archiveKanbanStage(
+  slug: string,
+  fallbackSlug: string
+): Promise<{ error: string | null }> {
+  if (!supabase) {
+    return { error: 'Conexão Supabase não configurada.' };
+  }
+
+  // Move eventuais cartões para a coluna de destino antes de desativar a etapa
+  const { error: moveErr } = await supabase
+    .from('commercial_proposals')
+    .update({ status: fallbackSlug })
+    .eq('status', slug);
+
+  if (moveErr) {
+    return { error: moveErr.message };
+  }
+
+  const { error } = await supabase
+    .from('proposal_kanban_stages')
+    .update({ is_active: false })
+    .eq('slug', slug);
+
+  return { error: error?.message ?? null };
+}
+
+// ---------------------------------------------------------------------------
+// RESPONSÁVEIS INTERNOS (Usuários ativos do Portal)
+// ---------------------------------------------------------------------------
+export async function listProposalAssignees(): Promise<{
+  data: ProposalAssigneeOption[];
+  error: string | null;
+}> {
+  if (!supabase) {
+    return { data: [], error: null };
+  }
+
+  const { data, error } = await supabase.rpc('list_proposal_assignees');
+  if (error) {
+    return { data: [], error: error.message };
+  }
+
+  return { data: (data ?? []) as ProposalAssigneeOption[], error: null };
+}
+
+// ---------------------------------------------------------------------------
+// PROPOSTAS E CARTÕES DO KANBAN
+// ---------------------------------------------------------------------------
 export async function listCommercialProposals(): Promise<{
   data: SavedCommercialProposal[];
   error: string | null;
@@ -90,14 +258,91 @@ export async function listCommercialProposals(): Promise<{
   const { data, error } = await supabase
     .from('commercial_proposals')
     .select('*')
+    .order('stage_order', { ascending: true })
     .order('updated_at', { ascending: false })
-    .limit(60);
+    .limit(200);
 
   if (error) {
     return { data: [], error: error.message };
   }
 
-  return { data: (data ?? []) as SavedCommercialProposal[], error: null };
+  return {
+    data: ((data ?? []) as SavedCommercialProposal[]).map(normalizeRecord),
+    error: null,
+  };
+}
+
+export async function createQuickProposalCard(input: {
+  userId: string;
+  stageSlug: ProposalStatus;
+  clientName: string;
+  clientPhone: string;
+  category: ProposalCategory;
+  assignedTo: string | null;
+  initialNote: string;
+  authorName: string;
+  seqHint: number;
+}): Promise<{ item: SavedCommercialProposal | null; error: string | null }> {
+  if (!supabase) {
+    return { item: null, error: 'Conexão Supabase não configurada neste ambiente.' };
+  }
+
+  const base = createProposalFromTemplate(input.category, input.authorName, input.seqHint);
+  const draftTitle = `${PROPOSAL_CATEGORY_LABELS[input.category]} — ${input.clientName.trim()}`;
+  const cleanPayload: ProposalDraft = {
+    ...base,
+    id: undefined,
+    status: input.stageSlug,
+    assignedTo: input.assignedTo,
+    title: draftTitle,
+    client: {
+      ...base.client,
+      name: input.clientName.trim(),
+      phone: input.clientPhone.trim(),
+    },
+  };
+
+  const notes: ProposalActivityNote[] = [];
+  if (input.initialNote.trim()) {
+    notes.push({
+      id: `note-${Date.now().toString(36)}`,
+      authorId: input.userId,
+      authorName: input.authorName || 'Equipe Walco',
+      text: input.initialNote.trim(),
+      createdAt: new Date().toISOString(),
+      kind: 'note',
+    });
+  }
+
+  const { data, error } = await supabase
+    .from('commercial_proposals')
+    .insert({
+      user_id: input.userId,
+      assigned_to: input.assignedTo || input.userId,
+      proposal_number: base.proposalNumber,
+      title: draftTitle,
+      category: input.category,
+      status: input.stageSlug,
+      client_name: input.clientName.trim(),
+      client_phone: input.clientPhone.trim() || null,
+      issue_date: base.issueDate,
+      valid_until: base.validUntil,
+      pricing_mode: base.pricingMode,
+      subtotal_brl: 0,
+      discount_brl: 0,
+      total_brl: 0,
+      checklist: [],
+      activity_notes: notes,
+      payload: cleanPayload,
+    })
+    .select('*')
+    .single<SavedCommercialProposal>();
+
+  if (error) {
+    return { item: null, error: error.message };
+  }
+
+  return { item: normalizeRecord(data), error: null };
 }
 
 export async function saveCommercialProposal(
@@ -109,17 +354,21 @@ export async function saveCommercialProposal(
   }
 
   const totals = computeProposalTotals(draft);
+  const normalizedStatus = normalizeProposalStageSlug(draft.status);
   const cleanPayload: ProposalDraft = {
     ...draft,
+    status: normalizedStatus,
     id: undefined,
   };
 
   const row = {
     user_id: userId,
+    assigned_to: draft.assignedTo ?? userId,
+    loss_reason: draft.lossReason?.trim() || null,
     proposal_number: draft.proposalNumber.trim() || 'WLC-SEM-NUMERO',
     title: draft.title.trim() || 'Proposta Comercial Walco',
     category: draft.category,
-    status: draft.status,
+    status: normalizedStatus,
     client_name: draft.client.name.trim(),
     client_contact: draft.client.contactName.trim() || null,
     client_document: draft.client.document.trim() || null,
@@ -139,6 +388,8 @@ export async function saveCommercialProposal(
     const { data, error } = await supabase
       .from('commercial_proposals')
       .update({
+        assigned_to: row.assigned_to,
+        loss_reason: row.loss_reason,
         proposal_number: row.proposal_number,
         title: row.title,
         category: row.category,
@@ -164,7 +415,7 @@ export async function saveCommercialProposal(
     if (error) {
       return { item: null, error: error.message };
     }
-    return { item: data, error: null };
+    return { item: normalizeRecord(data), error: null };
   }
 
   const { data, error } = await supabase
@@ -177,7 +428,36 @@ export async function saveCommercialProposal(
     return { item: null, error: error.message };
   }
 
-  return { item: data, error: null };
+  return { item: normalizeRecord(data), error: null };
+}
+
+export async function updateProposalCardMeta(
+  id: string,
+  patch: {
+    status?: ProposalStatus;
+    assigned_to?: string | null;
+    stage_order?: number;
+    loss_reason?: string | null;
+    checklist?: ProposalChecklistItem[];
+    activity_notes?: ProposalActivityNote[];
+  }
+): Promise<{ item: SavedCommercialProposal | null; error: string | null }> {
+  if (!supabase) {
+    return { item: null, error: 'Conexão Supabase não configurada neste ambiente.' };
+  }
+
+  const { data, error } = await supabase
+    .from('commercial_proposals')
+    .update(patch)
+    .eq('id', id)
+    .select('*')
+    .single<SavedCommercialProposal>();
+
+  if (error || !data) {
+    return { item: null, error: error?.message ?? 'Falha ao atualizar cartão.' };
+  }
+
+  return { item: normalizeRecord(data), error: null };
 }
 
 export async function duplicateCommercialProposal(
@@ -190,7 +470,9 @@ export async function duplicateCommercialProposal(
     ...baseDraft,
     id: undefined,
     proposalNumber: `${record.proposal_number}-REV`,
-    status: 'rascunho',
+    status: 'em_orcamento',
+    assignedTo: record.assigned_to ?? userId,
+    lossReason: null,
     issueDate,
     validUntil: addDaysIso(issueDate, 15),
   };
@@ -208,7 +490,7 @@ export async function updateProposalStatus(
 
   const { error } = await supabase
     .from('commercial_proposals')
-    .update({ status })
+    .update({ status: normalizeProposalStageSlug(status) })
     .eq('id', id);
 
   return { error: error?.message ?? null };

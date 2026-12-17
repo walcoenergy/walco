@@ -170,6 +170,7 @@ function PortalRouter() {
         currentHash={hash}
         pageTitle={modDef.title}
         pageSubtitle={modDef.description}
+        fullWidth={modDef.slug === 'propostas'}
       >
         {ModuleComponent ? <ModuleComponent /> : modDef.render?.()}
       </PortalLayout>

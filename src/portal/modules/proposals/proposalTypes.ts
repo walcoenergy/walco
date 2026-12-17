@@ -7,7 +7,53 @@ export type ProposalCategory =
   | 'adequacao_rsd'
   | 'infraestrutura';
 
-export type ProposalStatus = 'rascunho' | 'enviada' | 'aprovada' | 'revisao' | 'cancelada';
+export type KanbanStageColor =
+  | 'sky'
+  | 'indigo'
+  | 'violet'
+  | 'blue'
+  | 'emerald'
+  | 'teal'
+  | 'cyan'
+  | 'amber'
+  | 'orange'
+  | 'lime'
+  | 'rose'
+  | 'slate';
+
+export type ProposalStatus = string;
+
+export interface KanbanStageRecord {
+  slug: string;
+  title: string;
+  color_token: KanbanStageColor;
+  sort_order: number;
+  is_loss_stage: boolean;
+  is_active: boolean;
+}
+
+export interface ProposalChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+  createdAt: string;
+}
+
+export interface ProposalActivityNote {
+  id: string;
+  authorId: string;
+  authorName: string;
+  text: string;
+  createdAt: string;
+  kind?: 'note' | 'stage_change';
+}
+
+export interface ProposalAssigneeOption {
+  id: string;
+  full_name: string;
+  email: string;
+  role: 'admin' | 'operador' | 'cliente';
+}
 
 export type ProposalPricingMode = 'grouped' | 'itemized';
 
@@ -130,6 +176,8 @@ export interface ProposalDraft {
   subtitle: string;
   category: ProposalCategory;
   status: ProposalStatus;
+  assignedTo?: string | null;
+  lossReason?: string | null;
   issueDate: string;
   validUntil: string;
   client: ProposalClientInfo;
@@ -188,4 +236,9 @@ export interface SavedCommercialProposal {
   payload: ProposalDraft;
   created_at: string;
   updated_at: string;
+  assigned_to: string | null;
+  stage_order: number;
+  loss_reason: string | null;
+  checklist: ProposalChecklistItem[];
+  activity_notes: ProposalActivityNote[];
 }

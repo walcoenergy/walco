@@ -44,3 +44,27 @@
 .walco-diagonal-accent {
   clip-path: polygon(18% 0, 100% 0, 100% 100%, 0% 100%);
 }
+
+.walco-kanban-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #94a3b8 #e2e8f0;
+}
+
+.walco-kanban-scroll::-webkit-scrollbar {
+  height: 8px;
+  width: 8px;
+}
+
+.walco-kanban-scroll::-webkit-scrollbar-track {
+  background: #e2e8f0;
+  border-radius: 9999px;
+}
+
+.walco-kanban-scroll::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+  border-radius: 9999px;
+}
+
+.walco-kanban-scroll::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}

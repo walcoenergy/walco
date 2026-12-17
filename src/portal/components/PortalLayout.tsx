@@ -5,6 +5,8 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   ShieldCheck,
   Sun,
   UserCircle2,
@@ -31,6 +33,7 @@ interface PortalLayoutProps {
   currentHash: string;
   pageTitle: string;
   pageSubtitle?: string;
+  fullWidth?: boolean;
   children: ReactNode;
 }
 
@@ -38,10 +41,12 @@ export function PortalLayout({
   currentHash,
   pageTitle,
   pageSubtitle,
+  fullWidth = false,
   children,
 }: PortalLayoutProps) {
   const { profile, canAccessModule, signOut } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
 
   const visibleModules = PORTAL_MODULES.filter((mod) => canAccessModule(mod.slug, 'view'));
 
@@ -171,8 +176,14 @@ export function PortalLayout({
 
   return (
     <div className="flex min-h-screen bg-walco-surface text-walco-graphite-900">
-      {/* Desktop Sidebar — fixa durante rolagem */}
-      <aside className="hidden w-68 shrink-0 lg:sticky lg:top-0 lg:block lg:h-screen lg:self-start">
+      {/* Desktop Sidebar — fixa durante rolagem e retrátil */}
+      <aside
+        className={
+          desktopSidebarCollapsed
+            ? 'hidden'
+            : 'hidden w-64 shrink-0 lg:sticky lg:top-0 lg:block lg:h-screen lg:self-start'
+        }
+      >
         {sidebarContent}
       </aside>
 
@@ -202,6 +213,22 @@ export function PortalLayout({
                 <Menu className="h-5 w-5" />
               </button>
 
+              <button
+                type="button"
+                onClick={() => setDesktopSidebarCollapsed((prev) => !prev)}
+                className="hidden items-center justify-center rounded-lg border border-slate-200 p-2 text-walco-navy-900 hover:bg-slate-100 lg:inline-flex"
+                title={desktopSidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}
+                aria-label={
+                  desktopSidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'
+                }
+              >
+                {desktopSidebarCollapsed ? (
+                  <PanelLeftOpen className="h-4 w-4" />
+                ) : (
+                  <PanelLeftClose className="h-4 w-4" />
+                )}
+              </button>
+
               <div className="min-w-0">
                 <h1 className="truncate text-lg font-bold text-walco-navy-900 sm:text-xl">
                   {pageTitle}
@@ -228,7 +255,13 @@ export function PortalLayout({
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <main
+          className={
+            fullWidth
+              ? 'w-full flex-1 px-3 py-4 sm:px-5 lg:px-6 lg:py-5'
+              : 'mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8'
+          }
+        >
           {children}
         </main>
       </div>
