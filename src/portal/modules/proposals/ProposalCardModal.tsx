@@ -41,6 +41,7 @@ interface ProposalCardModalProps {
   currentUserName: string;
   isAdmin: boolean;
   canEdit: boolean;
+  readOnlyClient?: boolean;
   onClose: () => void;
   onOpenEditor: (record: SavedCommercialProposal) => void;
   onExportPdf: (record: SavedCommercialProposal) => void;
@@ -86,6 +87,7 @@ export function ProposalCardModal({
   currentUserName,
   isAdmin,
   canEdit,
+  readOnlyClient = false,
   onClose,
   onOpenEditor,
   onExportPdf,
@@ -253,8 +255,8 @@ export function ProposalCardModal({
               </div>
             </div>
 
-            {/* Motivo da Perda (exibido quando em etapa de perda ou já preenchido) */}
-            {(activeStage?.is_loss_stage || Boolean(record.loss_reason)) && (
+            {/* Motivo da Perda (exibido apenas para equipe interna quando em etapa de perda ou já preenchido) */}
+            {!readOnlyClient && (activeStage?.is_loss_stage || Boolean(record.loss_reason)) && (
               <div className="rounded-xl border border-rose-300 bg-rose-50/70 p-4">
                 <div className="flex items-center gap-2 text-xs font-bold text-rose-900 uppercase">
                   <AlertTriangle className="h-4 w-4 text-rose-600" />
@@ -283,7 +285,8 @@ export function ProposalCardModal({
               </div>
             )}
 
-            {/* Checklist de Pendências */}
+            {/* Checklist de Pendências (oculto para cliente) */}
+            {!readOnlyClient && (
             <div className="rounded-xl border border-slate-200 bg-white p-4">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="flex items-center gap-2 text-xs font-bold tracking-wider text-walco-navy-900 uppercase">
@@ -389,8 +392,10 @@ export function ProposalCardModal({
                 </div>
               )}
             </div>
+            )}
 
-            {/* Anotações e Histórico Cronológico */}
+            {/* Anotações e Histórico Cronológico (oculto para cliente) */}
+            {!readOnlyClient && (
             <div className="rounded-xl border border-slate-200 bg-white p-4">
               <h3 className="flex items-center gap-2 text-xs font-bold tracking-wider text-walco-navy-900 uppercase">
                 <MessageSquare className="h-4 w-4 text-walco-green-600" />
@@ -445,6 +450,7 @@ export function ProposalCardModal({
                 )}
               </div>
             </div>
+            )}
           </div>
 
           {/* Coluna Direita (Propriedades e Ações) */}
@@ -506,14 +512,16 @@ export function ProposalCardModal({
             </div>
 
             <div className="space-y-2">
-              <button
-                type="button"
-                onClick={() => onOpenEditor(record)}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-walco-navy-900 px-4 py-3 text-xs font-bold text-white shadow-sm hover:bg-walco-navy-800"
-              >
-                <FileEdit className="h-4 w-4 text-walco-green-400" />
-                <span>Abrir Editor Completo da Proposta</span>
-              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => onOpenEditor(record)}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-walco-navy-900 px-4 py-3 text-xs font-bold text-white shadow-sm hover:bg-walco-navy-800"
+                >
+                  <FileEdit className="h-4 w-4 text-walco-green-400" />
+                  <span>Abrir Editor Completo da Proposta</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -521,7 +529,7 @@ export function ProposalCardModal({
                 className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-walco-green-500 px-4 py-2.5 text-xs font-bold text-walco-navy-950 hover:bg-walco-green-400"
               >
                 <Download className="h-4 w-4" />
-                <span>Baixar PDF da Proposta</span>
+                <span>{readOnlyClient ? 'Baixar / Imprimir PDF' : 'Baixar PDF da Proposta'}</span>
               </button>
 
               {canEdit && (

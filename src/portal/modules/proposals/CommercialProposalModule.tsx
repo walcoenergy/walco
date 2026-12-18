@@ -36,6 +36,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { ConfirmDialogModal } from '../../components/ConfirmDialogModal';
 import { useAuth } from '../../context/AuthContext';
 import {
   getDefaultIssuer,
@@ -85,11 +86,13 @@ import {
   type SolarPricingConfig,
 } from './proposalPricingService';
 import {
+  allocateProposalNumber,
   createQuickProposalCard,
   deleteCommercialProposal,
   duplicateCommercialProposal,
   listCommercialProposals,
   listKanbanStages,
+  listPortalClients,
   listProposalAssignees,
   mergeDraftPayload,
   saveCommercialProposal,
@@ -314,10 +317,13 @@ function makeItemId(prefix: string): string {
 
 export function CommercialProposalModule() {
   const { profile, canAccessModule } = useAuth();
-  const canEdit = canAccessModule('propostas', 'edit');
+  const isClient = profile?.role === 'cliente';
+  const canEdit = canAccessModule('propostas', 'edit') && !isClient;
   const isAdmin = profile?.role === 'admin';
 
-  const [viewMode, setViewMode] = useState<ModuleViewMode>(() => readInitialViewMode());
+  const [viewMode, setViewMode] = useState<ModuleViewMode>(() =>
+    isClient ? 'list' : readInitialViewMode()
+  );
   const [editorStep, setEditorStep] = useState<EditorStep>(1);
   const [boardLayout, setBoardLayout] = useState<KanbanBoardLayout>(() => readInitialBoardLayout());
   const [stagePhaseFilter, setStagePhaseFilter] = useState<StagePhaseFilter>(() =>
@@ -374,6 +380,11 @@ export function CommercialProposalModule() {
   const [stages, setStages] = useState<KanbanStageRecord[]>(DEFAULT_KANBAN_STAGES);
   const [issuers, setIssuers] = useState<IssuerCompanyRecord[]>([]);
   const [assignees, setAssignees] = useState<ProposalAssigneeOption[]>([]);
+  const [portalClients, setPortalClients] = useState<
+    Array<{ id: string; full_name: string; email: string }>
+  >([]);
+  const [proposalToDelete, setProposalToDelete] = useState<SavedCommercialProposal | null>(null);
+  const [deletingProposal, setDeletingProposal] = useState(false);
   const [history, setHistory] = useState<SavedCommercialProposal[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -428,6 +439,7 @@ export function CommercialProposalModule() {
   const [savingPricing, setSavingPricing] = useState(false);
 
   const billFileInputRef = useRef<HTMLInputElement | null>(null);
+  const allocatedNumbersRef = useRef<Set<string>>(new Set());
   const [parsingBill, setParsingBill] = useState(false);
   const [billParseError, setBillParseError] = useState<string | null>(null);
   const [parsedBill, setParsedBill] = useState<ParsedEnergyBill | null>(null);
@@ -435,6 +447,29 @@ export function CommercialProposalModule() {
   const [saving, setSaving] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Auto-oculta notificações após 15 segundos
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 15_000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  // Rola suavemente para o topo ao trocar de etapa no editor
+  useEffect(() => {
+    if (viewMode === 'editor') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [editorStep, viewMode]);
+
+  // Garante modo somente lista para clientes ou usuários sem permissão de edição no editor
+  useEffect(() => {
+    if (isClient && viewMode !== 'list') {
+      setViewMode('list');
+    } else if (!canEdit && viewMode === 'editor') {
+      setViewMode('list');
+    }
+  }, [isClient, canEdit, viewMode]);
 
   const loadStages = useCallback(async () => {
     const { data } = await listKanbanStages();
@@ -478,6 +513,13 @@ export function CommercialProposalModule() {
             issuerSnapshot: snap,
             issuer: {
               ...prev.issuer,
+              name: snap.defaultSignerName?.trim() || prev.issuer.name,
+              roleTitle: snap.defaultSignerRole?.trim() || prev.issuer.roleTitle,
+              registration:
+                snap.defaultSignerRegistration !== undefined &&
+                !prev.issuer.registration.trim()
+                  ? snap.defaultSignerRegistration.trim()
+                  : prev.issuer.registration,
               companyRegistration: prev.issuer.companyRegistration || snap.cnpj || '',
               companyAddress: prev.issuer.companyAddress || snap.address || '',
             },
@@ -486,12 +528,15 @@ export function CommercialProposalModule() {
       }
     });
     void listProposalAssignees().then(({ data }) => setAssignees(data));
+    if (canEdit) {
+      void listPortalClients().then(({ data }) => setPortalClients(data));
+    }
     void listSolarSimulations(false).then(({ data }) => setSolarSims(data));
     void loadSolarPricingConfig().then(({ config }) => {
       setPricingConfig(config);
       setPricingDraft(config);
     });
-  }, [loadStages, loadHistory]);
+  }, [loadStages, loadHistory, canEdit]);
 
   const filteredHistory = useMemo(() => {
     const q = historySearch.trim().toLowerCase();
@@ -793,6 +838,7 @@ export function CommercialProposalModule() {
     if (!rec) return;
     const from = draft.issuerSnapshot ?? WALCO_DEFAULT_ISSUER;
     const to = recordToSnapshot(rec);
+    const isNewDraft = !draft.id;
     setDraft((prev) => ({
       ...rebrandDraftTexts(prev, from, to),
       proposalNumber: swapProposalNumberPrefix(
@@ -803,20 +849,25 @@ export function CommercialProposalModule() {
       issuerCompanyId: to.id,
       issuerSnapshot: to,
       issuer: {
-        ...prev.issuer,
-        companyRegistration:
-          !prev.issuer.companyRegistration || prev.issuer.companyRegistration === from.cnpj
-            ? to.cnpj
-            : prev.issuer.companyRegistration,
-        companyAddress:
-          !prev.issuer.companyAddress || prev.issuer.companyAddress === from.address
-            ? to.address
-            : prev.issuer.companyAddress,
+        name: to.defaultSignerName?.trim() || '',
+        roleTitle: to.defaultSignerRole?.trim() || '',
+        registration: to.defaultSignerRegistration?.trim() || '',
+        companyRegistration: to.cnpj?.trim() || '',
+        companyAddress: to.address?.trim() || '',
       },
     }));
+    if (isNewDraft && to.id) {
+      void allocateProposalNumber(to.id).then(({ proposalNumber }) => {
+        if (!proposalNumber) return;
+        allocatedNumbersRef.current.add(proposalNumber);
+        setDraft((prev) =>
+          !prev.id && prev.issuerCompanyId === to.id ? { ...prev, proposalNumber } : prev
+        );
+      });
+    }
     setToast({
       type: 'ok',
-      text: `Empresa emissora alterada para "${rec.brand_name}". Textos, numeração e PDF atualizados.`,
+      text: `Empresa emissora alterada para "${rec.brand_name}". Textos, assinatura, capa e numeração atualizados.`,
     });
   };
 
@@ -848,6 +899,7 @@ export function CommercialProposalModule() {
   };
 
   const handleStartNewProposalEditor = () => {
+    if (!canEdit) return;
     const fresh = createProposalFromTemplate(
       'adequacao_rsd',
       profile?.full_name ?? '',
@@ -859,9 +911,19 @@ export function CommercialProposalModule() {
     setDraft(fresh);
     setEditorStep(1);
     setViewMode('editor');
+
+    void allocateProposalNumber(activeIssuerSnapshot.id).then(({ proposalNumber }) => {
+      if (!proposalNumber) return;
+      allocatedNumbersRef.current.add(proposalNumber);
+      setDraft((prev) => (!prev.id ? { ...prev, proposalNumber } : prev));
+    });
   };
 
   const handleLoadRecordInEditor = (record: SavedCommercialProposal) => {
+    if (!canEdit) {
+      setSelectedCardId(record.id);
+      return;
+    }
     setDraft(mergeDraftPayload(record));
     setSelectedCardId(null);
     setEditorStep(1);
@@ -1156,7 +1218,17 @@ export function CommercialProposalModule() {
 
     setSaving(true);
     setToast(null);
-    const { item, error } = await saveCommercialProposal(profile.id, draft);
+    let draftToSave = draft;
+    if (!draft.id && !allocatedNumbersRef.current.has(draft.proposalNumber)) {
+      const { proposalNumber: freshNumber } = await allocateProposalNumber(
+        draft.issuerCompanyId ?? activeIssuerSnapshot.id ?? null
+      );
+      if (freshNumber) {
+        allocatedNumbersRef.current.add(freshNumber);
+        draftToSave = { ...draft, proposalNumber: freshNumber };
+      }
+    }
+    const { item, error } = await saveCommercialProposal(profile.id, draftToSave);
     setSaving(false);
 
     if (error || !item) {
@@ -1347,14 +1419,19 @@ export function CommercialProposalModule() {
     await loadHistory();
   };
 
-  const handleDeleteRecord = async (record: SavedCommercialProposal) => {
+  const handleDeleteRecord = (record: SavedCommercialProposal) => {
     const canDelete = isAdmin || (canEdit && record.user_id === profile?.id);
     if (!canDelete) return;
-    const confirmed = window.confirm(
-      `Excluir permanentemente o cartão/proposta ${record.proposal_number} (${record.client_name})?`
-    );
-    if (!confirmed) return;
+    setProposalToDelete(record);
+  };
+
+  const confirmDeleteRecord = async () => {
+    if (!proposalToDelete) return;
+    const record = proposalToDelete;
+    setDeletingProposal(true);
     const { error } = await deleteCommercialProposal(record.id);
+    setDeletingProposal(false);
+    setProposalToDelete(null);
     if (error) {
       setToast({ type: 'err', text: `Erro ao excluir: ${error}` });
       return;
@@ -1379,49 +1456,61 @@ export function CommercialProposalModule() {
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-walco-navy-900 px-3 py-1 text-[11px] font-bold tracking-wider text-walco-green-400 uppercase">
-                    <Kanban className="h-3.5 w-3.5" />
-                    <span>Quadro de Negócios &amp; Propostas</span>
+                    {isClient ? (
+                      <FileText className="h-3.5 w-3.5" />
+                    ) : (
+                      <Kanban className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {isClient ? 'Minhas Propostas' : 'Quadro de Negócios & Propostas'}
+                    </span>
                   </span>
                   <span className="rounded-full border border-slate-200 bg-walco-surface px-2.5 py-0.5 text-[11px] font-semibold text-walco-navy-900">
-                    {filteredHistory.length} cartão(ões) visível(is)
+                    {filteredHistory.length}{' '}
+                    {isClient ? 'proposta(s) disponível(is)' : 'cartão(ões) visível(is)'}
                   </span>
                 </div>
                 <h2 className="mt-2 text-lg font-bold text-walco-navy-900 sm:text-xl">
-                  Funil Comercial, Projetos e Obras Walco
+                  {isClient
+                    ? 'Propostas Comerciais Disponíveis'
+                    : 'Funil Comercial, Projetos e Obras Walco'}
                 </h2>
                 <p className="text-xs text-walco-graphite-600">
-                  Arraste os cartões entre colunas, adicione clientes rapidamente ou clique para
-                  abrir detalhes, checklist e o editor completo da proposta.
+                  {isClient
+                    ? 'Consulte os detalhes das propostas liberadas para sua conta e baixe ou imprima o PDF quando desejar.'
+                    : 'Arraste os cartões entre colunas, adicione clientes rapidamente ou clique para abrir detalhes, checklist e o editor completo da proposta.'}
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-xl border border-slate-200 bg-walco-surface p-1 text-xs font-bold">
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('board')}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-colors ${
-                      viewMode === 'board'
-                        ? 'bg-walco-navy-900 text-white shadow-xs'
-                        : 'text-walco-graphite-600 hover:text-walco-navy-900'
-                    }`}
-                  >
-                    <Kanban className="h-3.5 w-3.5 text-walco-green-400" />
-                    <span>Quadro</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('list')}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-colors ${
-                      viewMode === 'list'
-                        ? 'bg-walco-navy-900 text-white shadow-xs'
-                        : 'text-walco-graphite-600 hover:text-walco-navy-900'
-                    }`}
-                  >
-                    <List className="h-3.5 w-3.5" />
-                    <span>Lista</span>
-                  </button>
-                </div>
+                {!isClient && (
+                  <div className="inline-flex rounded-xl border border-slate-200 bg-walco-surface p-1 text-xs font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('board')}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-colors ${
+                        viewMode === 'board'
+                          ? 'bg-walco-navy-900 text-white shadow-xs'
+                          : 'text-walco-graphite-600 hover:text-walco-navy-900'
+                      }`}
+                    >
+                      <Kanban className="h-3.5 w-3.5 text-walco-green-400" />
+                      <span>Quadro</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('list')}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-colors ${
+                        viewMode === 'list'
+                          ? 'bg-walco-navy-900 text-white shadow-xs'
+                          : 'text-walco-graphite-600 hover:text-walco-navy-900'
+                      }`}
+                    >
+                      <List className="h-3.5 w-3.5" />
+                      <span>Lista</span>
+                    </button>
+                  </div>
+                )}
 
                 {isAdmin && (
                   <button
@@ -1434,14 +1523,16 @@ export function CommercialProposalModule() {
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  onClick={handleStartNewProposalEditor}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-walco-green-500 px-4 py-2 text-xs font-bold text-walco-navy-950 shadow-sm hover:bg-walco-green-400"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>Nova Proposta Completa</span>
-                </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={handleStartNewProposalEditor}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-walco-green-500 px-4 py-2 text-xs font-bold text-walco-navy-950 shadow-sm hover:bg-walco-green-400"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>Nova Proposta Completa</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1458,19 +1549,21 @@ export function CommercialProposalModule() {
                 />
               </div>
 
-              <select
-                value={assigneeFilter}
-                onChange={(e) => setAssigneeFilter(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-walco-graphite-900"
-              >
-                <option value="all">Todos os responsáveis</option>
-                <option value="mine">Meus cartões</option>
-                {assignees.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.full_name}
-                  </option>
-                ))}
-              </select>
+              {!isClient && (
+                <select
+                  value={assigneeFilter}
+                  onChange={(e) => setAssigneeFilter(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-walco-graphite-900"
+                >
+                  <option value="all">Todos os responsáveis</option>
+                  <option value="mine">Meus cartões</option>
+                  {assignees.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.full_name}
+                    </option>
+                  ))}
+                </select>
+              )}
 
               <select
                 value={categoryFilter}
@@ -1679,6 +1772,7 @@ export function CommercialProposalModule() {
               proposals={filteredHistory}
               assignees={assignees}
               canEdit={canEdit}
+              readOnlyClient={isClient}
               onCardClick={(rec) => setSelectedCardId(rec.id)}
               onOpenEditor={handleLoadRecordInEditor}
               onExportPdf={(rec) => void handleExportPdf(mergeDraftPayload(rec))}
@@ -2403,6 +2497,45 @@ export function CommercialProposalModule() {
                           className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                         />
                       </div>
+                      {canEdit && portalClients.length > 0 && (
+                        <div>
+                          <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
+                            Vincular a Cliente do Portal (opcional)
+                          </label>
+                          <select
+                            value={draft.clientUserId ?? ''}
+                            onChange={(e) => {
+                              const selectedId = e.target.value || null;
+                              const clientAccount = selectedId
+                                ? portalClients.find((c) => c.id === selectedId)
+                                : null;
+                              setDraft((p) => ({
+                                ...p,
+                                clientUserId: selectedId,
+                                client: {
+                                  ...p.client,
+                                  email:
+                                    !p.client.email.trim() && clientAccount?.email
+                                      ? clientAccount.email
+                                      : p.client.email,
+                                },
+                              }));
+                            }}
+                            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-walco-graphite-900"
+                          >
+                            <option value="">Sem vínculo direto (ou vínculo automático por e-mail)</option>
+                            {portalClients.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.full_name} ({c.email})
+                              </option>
+                            ))}
+                          </select>
+                          <p className="mt-1 text-[11px] text-walco-graphite-600">
+                            Contas com papel <strong>Cliente</strong> também enxergam automaticamente
+                            as propostas cujo e-mail acima coincida com o login.
+                          </p>
+                        </div>
+                      )}
                       <div>
                         <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
                           Endereço do Cliente / Obra
@@ -3124,10 +3257,17 @@ export function CommercialProposalModule() {
                     </div>
 
                     <div className="space-y-4 border-t border-slate-100 pt-4">
+                      <p className="text-[11px] text-walco-graphite-600">
+                        Dados preenchidos automaticamente a partir do cadastro da empresa{' '}
+                        <strong className="text-walco-navy-900">
+                          {activeIssuerSnapshot.brandName}
+                        </strong>
+                        . Você pode ajustá-los pontualmente para esta proposta.
+                      </p>
                       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <div>
                           <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
-                            Responsável Walco (Assinatura)
+                            Responsável {activeIssuerSnapshot.brandName} (Assinatura)
                           </label>
                           <input
                             type="text"
@@ -3176,7 +3316,7 @@ export function CommercialProposalModule() {
                         </div>
                         <div>
                           <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
-                            CNPJ Walco na Capa (opcional)
+                            CNPJ {activeIssuerSnapshot.brandName} na Capa (opcional)
                           </label>
                           <input
                             type="text"
@@ -3879,6 +4019,7 @@ export function CommercialProposalModule() {
           currentUserName={profile?.full_name ?? 'Equipe Walco'}
           isAdmin={isAdmin}
           canEdit={canEdit}
+          readOnlyClient={isClient}
           onClose={() => setSelectedCardId(null)}
           onOpenEditor={handleLoadRecordInEditor}
           onExportPdf={(rec) => void handleExportPdf(mergeDraftPayload(rec))}
@@ -3888,6 +4029,24 @@ export function CommercialProposalModule() {
           onUpdateMeta={handleUpdateCardMeta}
         />
       )}
+
+      <ConfirmDialogModal
+        open={Boolean(proposalToDelete)}
+        title="Excluir cartão/proposta?"
+        description="Esta ação remove permanentemente o cartão e todos os dados vinculados a ele. Não poderá ser desfeita."
+        highlightText={
+          proposalToDelete
+            ? `${proposalToDelete.proposal_number} — ${proposalToDelete.client_name}`
+            : undefined
+        }
+        confirmLabel="Excluir Permanentemente"
+        variant="danger"
+        loading={deletingProposal}
+        onConfirm={() => void confirmDeleteRecord()}
+        onCancel={() => {
+          if (!deletingProposal) setProposalToDelete(null);
+        }}
+      />
 
       {pendingLossMove && (
         <div

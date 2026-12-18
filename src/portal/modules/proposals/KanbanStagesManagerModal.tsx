@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowDown, ArrowUp, Loader2, Plus, Save, Trash2, X } from 'lucide-react';
+import { ConfirmDialogModal } from '../../components/ConfirmDialogModal';
 import {
   archiveKanbanStage,
   createKanbanStage,
@@ -32,6 +33,10 @@ export function KanbanStagesManagerModal({
   const [newIsLoss, setNewIsLoss] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [stageToArchive, setStageToArchive] = useState<{
+    stage: KanbanStageRecord;
+    fallback: KanbanStageRecord;
+  } | null>(null);
 
   const handleSaveStage = async (stage: KanbanStageRecord) => {
     const title = (editingTitles[stage.slug] ?? stage.title).trim();
@@ -90,21 +95,24 @@ export function KanbanStagesManagerModal({
     await onRefreshStages();
   };
 
-  const handleArchive = async (stage: KanbanStageRecord) => {
+  const handleArchive = (stage: KanbanStageRecord) => {
     if (stages.length <= 1) {
       setFeedback('O quadro precisa ter pelo menos uma coluna ativa.');
       return;
     }
     const fallback = stages.find((s) => s.slug !== stage.slug);
     if (!fallback) return;
-    const ok = window.confirm(
-      `Arquivar a coluna "${stage.title}"?\nEventuais cartões nela serão movidos automaticamente para "${fallback.title}".`
-    );
-    if (!ok) return;
+    setStageToArchive({ stage, fallback });
+  };
+
+  const confirmArchiveStage = async () => {
+    if (!stageToArchive) return;
+    const { stage, fallback } = stageToArchive;
     setBusy(true);
     setFeedback(null);
     const { error } = await archiveKanbanStage(stage.slug, fallback.slug);
     setBusy(false);
+    setStageToArchive(null);
     if (error) {
       setFeedback(`Erro ao arquivar etapa: ${error}`);
       return;
@@ -311,6 +319,24 @@ export function KanbanStagesManagerModal({
             </button>
           </div>
         </form>
+
+        <ConfirmDialogModal
+          open={Boolean(stageToArchive)}
+          title="Arquivar coluna do quadro?"
+          description={
+            stageToArchive
+              ? `Eventuais cartões na coluna "${stageToArchive.stage.title}" serão movidos automaticamente para "${stageToArchive.fallback.title}".`
+              : ''
+          }
+          highlightText={stageToArchive ? `Coluna: ${stageToArchive.stage.title}` : undefined}
+          confirmLabel="Arquivar Coluna"
+          variant="warning"
+          loading={busy}
+          onConfirm={() => void confirmArchiveStage()}
+          onCancel={() => {
+            if (!busy) setStageToArchive(null);
+          }}
+        />
       </div>
     </div>
   );

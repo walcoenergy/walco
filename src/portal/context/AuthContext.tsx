@@ -9,6 +9,7 @@ import {
 } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { PORTAL_MODULES } from '../modules/registry';
 import type {
   AppModuleRecord,
   ModulePermission,
@@ -297,6 +298,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (profile.role === 'admin') return true;
       if (slug === 'painel') return true;
       if (slug === 'usuarios' || slug === 'empresas') return false;
+
+      const modDef = PORTAL_MODULES.find((m) => m.slug === slug);
+      if (modDef && !modDef.allowedRoles.includes(profile.role)) return false;
+
+      // Garantia estrita: cliente nunca tem edição em Propostas Comerciais
+      if (profile.role === 'cliente' && slug === 'propostas' && level === 'edit') return false;
 
       const explicit = permissions[slug];
       if (!explicit) return false;

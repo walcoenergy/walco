@@ -31,6 +31,7 @@ function normalizeRecord(rawRec: SavedCommercialProposal): SavedCommercialPropos
     status: normalizeProposalStageSlug(rawRec.status),
     issuer_company_id: rawRec.issuer_company_id ?? null,
     assigned_to: rawRec.assigned_to ?? null,
+    client_user_id: rawRec.client_user_id ?? null,
     stage_order: Number(rawRec.stage_order) || 0,
     loss_reason: rawRec.loss_reason ?? null,
     checklist: Array.isArray(rawRec.checklist) ? rawRec.checklist : [],
@@ -61,6 +62,7 @@ function mergeDraftPayload(record: SavedCommercialProposal): ProposalDraft {
     category,
     status: normalizeProposalStageSlug(record.status || raw.status || base.status),
     assignedTo: record.assigned_to ?? raw.assignedTo ?? null,
+    clientUserId: record.client_user_id ?? raw.clientUserId ?? null,
     lossReason: record.loss_reason ?? raw.lossReason ?? null,
     issueDate: record.issue_date || raw.issueDate || base.issueDate,
     validUntil: record.valid_until || raw.validUntil || base.validUntil,
@@ -249,6 +251,46 @@ export async function listProposalAssignees(): Promise<{
   return { data: (data ?? []) as ProposalAssigneeOption[], error: null };
 }
 
+export async function listPortalClients(): Promise<{
+  data: Array<{ id: string; full_name: string; email: string }>;
+  error: string | null;
+}> {
+  if (!supabase) {
+    return { data: [], error: null };
+  }
+
+  const { data, error } = await supabase.rpc('list_portal_clients');
+  if (error) {
+    return { data: [], error: error.message };
+  }
+
+  return {
+    data: (data ?? []) as Array<{ id: string; full_name: string; email: string }>,
+    error: null,
+  };
+}
+
+export async function allocateProposalNumber(
+  issuerCompanyId?: string | null
+): Promise<{ proposalNumber: string | null; error: string | null }> {
+  if (!supabase) {
+    return { proposalNumber: null, error: 'Conexão Supabase não configurada.' };
+  }
+
+  const { data, error } = await supabase.rpc('allocate_proposal_number', {
+    p_issuer_company_id: issuerCompanyId ?? null,
+  });
+
+  if (error || typeof data !== 'string' || !data.trim()) {
+    return {
+      proposalNumber: null,
+      error: error?.message ?? 'Não foi possível gerar número sequencial.',
+    };
+  }
+
+  return { proposalNumber: data.trim(), error: null };
+}
+
 // ---------------------------------------------------------------------------
 // PROPOSTAS E CARTÕES DO KANBAN
 // ---------------------------------------------------------------------------
@@ -299,10 +341,13 @@ export async function createQuickProposalCard(input: {
     input.seqHint,
     input.issuer
   );
+  const { proposalNumber: allocatedNumber } = await allocateProposalNumber(input.issuer?.id ?? null);
+  const finalProposalNumber = allocatedNumber || base.proposalNumber;
   const draftTitle = `${PROPOSAL_CATEGORY_LABELS[input.category]} — ${input.clientName.trim()}`;
   const cleanPayload: ProposalDraft = {
     ...base,
     id: undefined,
+    proposalNumber: finalProposalNumber,
     status: input.stageSlug,
     assignedTo: input.assignedTo,
     issuerCompanyId: input.issuer?.id ?? null,
@@ -333,7 +378,7 @@ export async function createQuickProposalCard(input: {
       user_id: input.userId,
       issuer_company_id: input.issuer?.id ?? null,
       assigned_to: input.assignedTo || input.userId,
-      proposal_number: base.proposalNumber,
+      proposal_number: finalProposalNumber,
       title: draftTitle,
       category: input.category,
       status: input.stageSlug,
@@ -382,6 +427,7 @@ export async function saveCommercialProposal(
     user_id: userId,
     issuer_company_id: draft.issuerCompanyId ?? null,
     assigned_to: draft.assignedTo ?? userId,
+    client_user_id: draft.clientUserId ?? null,
     loss_reason: draft.lossReason?.trim() || null,
     proposal_number: draft.proposalNumber.trim() || `${prefix}-SEM-NUMERO`,
     title: draft.title.trim() || `Proposta Comercial ${brandFallback}`,
@@ -408,6 +454,7 @@ export async function saveCommercialProposal(
       .update({
         issuer_company_id: row.issuer_company_id,
         assigned_to: row.assigned_to,
+        client_user_id: row.client_user_id,
         loss_reason: row.loss_reason,
         proposal_number: row.proposal_number,
         title: row.title,
@@ -485,10 +532,19 @@ export async function duplicateCommercialProposal(
 ): Promise<{ item: SavedCommercialProposal | null; error: string | null }> {
   const baseDraft = mergeDraftPayload(record);
   const issueDate = todayIso();
+  const { proposalNumber: nextNumber, error: allocErr } = await allocateProposalNumber(
+    record.issuer_company_id ?? baseDraft.issuerCompanyId ?? null
+  );
+  if (allocErr || !nextNumber) {
+    return {
+      item: null,
+      error: allocErr || 'Não foi possível alocar um novo número sequencial para a cópia.',
+    };
+  }
   const duplicatedDraft: ProposalDraft = {
     ...baseDraft,
     id: undefined,
-    proposalNumber: `${record.proposal_number}-REV`,
+    proposalNumber: nextNumber,
     status: 'em_orcamento',
     assignedTo: record.assigned_to ?? userId,
     lossReason: null,

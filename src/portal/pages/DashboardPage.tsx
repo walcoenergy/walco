@@ -17,9 +17,12 @@ export function DashboardPage() {
 
   if (!profile) return null;
 
-  const accessibleModules = PORTAL_MODULES.filter((mod) => canAccessModule(mod.slug, 'view'));
+  const isAdmin = profile.role === 'admin';
+  const accessibleModules = PORTAL_MODULES.filter(
+    (mod) => mod.slug !== 'painel' && canAccessModule(mod.slug, 'view')
+  );
   const customModulesCount = PORTAL_MODULES.filter(
-    (mod) => mod.slug !== 'painel' && mod.slug !== 'usuarios'
+    (mod) => mod.slug !== 'painel' && mod.slug !== 'usuarios' && mod.slug !== 'empresas'
   ).length;
 
   return (
@@ -81,15 +84,23 @@ export function DashboardPage() {
           </span>
         </div>
 
+        {accessibleModules.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-walco-graphite-600">
+            Nenhum módulo foi liberado para sua conta ainda. Entre em contato com o administrador
+            da Walco para solicitar acesso.
+          </div>
+        ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {accessibleModules.map((mod) => {
             const explicit = permissions[mod.slug];
             const accessMode =
               profile.role === 'admin'
                 ? 'Acesso total'
-                : explicit?.canEdit
-                  ? 'Visualizar e editar'
-                  : 'Somente visualização';
+                : profile.role === 'cliente' && mod.slug === 'propostas'
+                  ? 'Somente visualização'
+                  : explicit?.canEdit
+                    ? 'Visualizar e editar'
+                    : 'Somente visualização';
 
             return (
               <button
@@ -131,27 +142,30 @@ export function DashboardPage() {
             );
           })}
 
-          {/* Ready slot for next application */}
-          <div className="flex flex-col justify-between rounded-2xl border border-dashed border-slate-300 bg-white/60 p-6">
-            <div>
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-walco-green-500/15 text-walco-green-700">
-                <Blocks className="h-5 w-5" />
+          {/* Ready slot for next application (admin only) */}
+          {isAdmin && (
+            <div className="flex flex-col justify-between rounded-2xl border border-dashed border-slate-300 bg-white/60 p-6">
+              <div>
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-walco-green-500/15 text-walco-green-700">
+                  <Blocks className="h-5 w-5" />
+                </div>
+                <h4 className="mt-4 text-base font-bold text-walco-navy-900">
+                  Aplicação Modular ({customModulesCount}{' '}
+                  {customModulesCount === 1 ? 'ativa' : 'ativas'})
+                </h4>
+                <p className="mt-1.5 text-sm leading-relaxed text-walco-graphite-600">
+                  Estrutura de autenticação e permissões preparada para acoplar a próxima aplicação da
+                  Walco com controle por usuário.
+                </p>
               </div>
-              <h4 className="mt-4 text-base font-bold text-walco-navy-900">
-                Aplicação Modular ({customModulesCount}{' '}
-                {customModulesCount === 1 ? 'ativa' : 'ativas'})
-              </h4>
-              <p className="mt-1.5 text-sm leading-relaxed text-walco-graphite-600">
-                Estrutura de autenticação e permissões preparada para acoplar a próxima aplicação da
-                Walco com controle por usuário.
-              </p>
+              <div className="mt-5 inline-flex items-center gap-1.5 text-xs font-semibold text-walco-graphite-600">
+                <ShieldCheck className="h-4 w-4 text-walco-green-600" />
+                <span>RBAC & RLS ativos</span>
+              </div>
             </div>
-            <div className="mt-5 inline-flex items-center gap-1.5 text-xs font-semibold text-walco-graphite-600">
-              <ShieldCheck className="h-4 w-4 text-walco-green-600" />
-              <span>RBAC & RLS ativos</span>
-            </div>
-          </div>
+          )}
         </div>
+        )}
       </section>
     </div>
   );

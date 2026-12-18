@@ -35,6 +35,9 @@ interface IssuerFormState {
   email: string;
   website_url: string;
   proposal_prefix: string;
+  default_signer_name: string;
+  default_signer_role: string;
+  default_signer_registration: string;
   primary_color: string;
   accent_color: string;
   logo_light_url: string;
@@ -57,6 +60,9 @@ function emptyFormState(): IssuerFormState {
     email: '',
     website_url: '',
     proposal_prefix: '',
+    default_signer_name: '',
+    default_signer_role: '',
+    default_signer_registration: '',
     primary_color: '#051C3D',
     accent_color: '#6EC414',
     logo_light_url: '',
@@ -80,6 +86,9 @@ function recordToFormState(rec: IssuerCompanyRecord): IssuerFormState {
     email: rec.email,
     website_url: rec.website_url,
     proposal_prefix: rec.proposal_prefix,
+    default_signer_name: rec.default_signer_name ?? '',
+    default_signer_role: rec.default_signer_role ?? '',
+    default_signer_registration: rec.default_signer_registration ?? '',
     primary_color: rec.primary_color || '#051C3D',
     accent_color: rec.accent_color || '#6EC414',
     logo_light_url: rec.logo_light_url,
@@ -117,6 +126,12 @@ export function IssuerCompaniesAdminPage() {
   useEffect(() => {
     void loadCompanies();
   }, [loadCompanies]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 15_000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
 
   const openCreateModal = () => {
     setForm(emptyFormState());
@@ -205,6 +220,9 @@ export function IssuerCompaniesAdminPage() {
           primary_color: form.primary_color,
           accent_color: form.accent_color,
           proposal_prefix: prefixClean,
+          default_signer_name: form.default_signer_name,
+          default_signer_role: form.default_signer_role,
+          default_signer_registration: form.default_signer_registration,
           is_default: form.is_default,
           is_active: form.is_active,
         });
@@ -260,6 +278,9 @@ export function IssuerCompaniesAdminPage() {
           primary_color: form.primary_color,
           accent_color: form.accent_color,
           proposal_prefix: prefixClean,
+          default_signer_name: form.default_signer_name,
+          default_signer_role: form.default_signer_role,
+          default_signer_registration: form.default_signer_registration,
           is_default: form.is_default,
           is_active: form.is_default ? true : form.is_active,
         });
@@ -738,7 +759,7 @@ export function IssuerCompaniesAdminPage() {
 
               <div>
                 <label className="block text-xs font-bold text-walco-navy-900">
-                  Endereço Completo
+                  Endereço da Sede na Capa (opcional)
                 </label>
                 <input
                   type="text"
@@ -747,6 +768,62 @@ export function IssuerCompaniesAdminPage() {
                   placeholder="Rua, nº, Bairro — Cidade/UF"
                   className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
                 />
+              </div>
+
+              {/* Assinatura Padrão e Dados de Capa da Proposta */}
+              <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-walco-surface/70 p-4">
+                <h4 className="text-xs font-bold text-walco-navy-900">
+                  Assinatura Padrão e Dados de Capa da Proposta
+                </h4>
+                <p className="mt-0.5 text-[11px] text-walco-graphite-600">
+                  Ao selecionar esta empresa no editor de propostas, o CNPJ, o endereço da sede e os
+                  dados do responsável pela assinatura abaixo serão preenchidos automaticamente na
+                  Etapa 4.
+                </p>
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-walco-navy-900">
+                      Responsável (Assinatura)
+                    </label>
+                    <input
+                      type="text"
+                      value={form.default_signer_name}
+                      onChange={(e) =>
+                        setForm((p) => ({ ...p, default_signer_name: e.target.value }))
+                      }
+                      placeholder="Ex.: Nome do Responsável"
+                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-walco-navy-900">
+                      Cargo / Função
+                    </label>
+                    <input
+                      type="text"
+                      value={form.default_signer_role}
+                      onChange={(e) =>
+                        setForm((p) => ({ ...p, default_signer_role: e.target.value }))
+                      }
+                      placeholder="Ex.: Responsável Técnico / Comercial"
+                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-walco-navy-900">
+                      CREA / CFT (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={form.default_signer_registration}
+                      onChange={(e) =>
+                        setForm((p) => ({ ...p, default_signer_registration: e.target.value }))
+                      }
+                      placeholder="Omitido se vazio"
+                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
               </div>
 
               {/* Upload de Logos */}

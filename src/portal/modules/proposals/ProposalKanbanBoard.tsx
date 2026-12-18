@@ -276,7 +276,7 @@ export function ProposalKanbanBoard({
 
               {/* Lista de Cartões */}
               <div
-                className={`space-y-2 overflow-y-auto px-2 pb-2 ${
+                className={`space-y-1.5 overflow-y-auto px-2 pb-2 ${
                   boardLayout === 'grid' ? 'max-h-[340px]' : 'max-h-[calc(100vh-280px)]'
                 }`}
               >
@@ -314,88 +314,104 @@ export function ProposalKanbanBoard({
                           onCardClick(rec);
                         }
                       }}
-                      className={`group cursor-pointer rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-xs transition-all hover:-translate-y-0.5 hover:border-walco-navy-600/45 hover:shadow-md ${
+                      className={`group cursor-pointer rounded-xl border border-slate-200/90 bg-white px-2.5 py-2 shadow-xs transition-all hover:border-walco-navy-600/45 hover:shadow-md ${
                         draggingId === rec.id ? 'opacity-50' : ''
                       }`}
                     >
-                      {/* Linha superior: categoria, empresa e número */}
-                      <div className="flex items-center justify-between gap-1 text-[10px]">
-                        <div className="flex min-w-0 items-center gap-1">
-                          {issuers.length > 1 && (
-                            <span className="shrink-0 rounded bg-walco-navy-900 px-1.5 py-0.5 text-[9px] font-extrabold text-walco-green-400 uppercase">
-                              {cardIssuer?.brand_name || rec.payload?.issuerSnapshot?.brandName || 'Walco'}
+                      {/* Linha 1: empresa (se >1) + número sem sobreposição */}
+                      <div className="flex items-center justify-between gap-1.5 text-[10px] leading-none">
+                        <div className="min-w-0 flex-1">
+                          {issuers.length > 1 ? (
+                            <span
+                              title={
+                                cardIssuer?.brand_name ||
+                                rec.payload?.issuerSnapshot?.brandName ||
+                                'Walco'
+                              }
+                              className="inline-block max-w-[105px] truncate rounded bg-walco-navy-900 px-1.5 py-0.5 text-[9px] font-extrabold text-walco-green-400 uppercase"
+                            >
+                              {cardIssuer?.brand_name ||
+                                rec.payload?.issuerSnapshot?.brandName ||
+                                'Walco'}
+                            </span>
+                          ) : (
+                            <span className="inline-block max-w-[130px] truncate rounded bg-walco-surface px-1.5 py-0.5 text-[9px] font-bold text-walco-navy-800">
+                              {PROPOSAL_CATEGORY_LABELS[rec.category]}
                             </span>
                           )}
-                          <span className="truncate rounded-md bg-walco-surface px-1.5 py-0.5 font-bold text-walco-navy-800">
-                            {PROPOSAL_CATEGORY_LABELS[rec.category]}
-                          </span>
                         </div>
-                        <span className="shrink-0 font-mono font-semibold text-slate-400">
+                        <span
+                          title={rec.proposal_number}
+                          className="shrink-0 font-mono text-[10px] font-semibold text-slate-400"
+                        >
                           {hasMoney ? rec.proposal_number : 'LEAD'}
                         </span>
                       </div>
 
-                      {/* Nome do Cliente + Objeto */}
-                      <div className="mt-1.5 text-[13px] font-bold leading-snug text-walco-navy-900 group-hover:text-walco-navy-700">
+                      {/* Linha 2: Nome do cliente + subtítulo em linha única */}
+                      <div
+                        title={rec.client_name}
+                        className="mt-1 truncate text-xs font-bold leading-tight text-walco-navy-950 group-hover:text-walco-navy-700"
+                      >
                         {rec.client_name}
                       </div>
-                      <div className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-walco-graphite-600">
-                        {rec.title}
+                      <div
+                        title={`${PROPOSAL_CATEGORY_LABELS[rec.category]} • ${rec.title}`}
+                        className="mt-0.5 truncate text-[10px] leading-tight text-slate-500"
+                      >
+                        {issuers.length > 1
+                          ? `${PROPOSAL_CATEGORY_LABELS[rec.category]} • ${rec.title}`
+                          : rec.title}
                       </div>
 
-                      {/* Valor se já orçado */}
-                      {hasMoney && (
-                        <div className="mt-1.5 text-xs font-extrabold text-walco-green-700">
-                          {formatCurrencyBrl(Number(rec.total_brl))}
-                        </div>
-                      )}
-
-                      {/* Motivo de perda quando marcado */}
+                      {/* Motivo de perda compacto */}
                       {rec.loss_reason && stage.is_loss_stage && (
-                        <div className="mt-1.5 line-clamp-2 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] font-medium text-rose-800">
+                        <div className="mt-1 truncate rounded bg-rose-50 px-1.5 py-0.5 text-[9px] font-medium text-rose-800">
                           Perda: {rec.loss_reason}
                         </div>
                       )}
 
-                      {/* Rodapé Trello: Checklist, Notas e Responsável */}
-                      {(totalCheck > 0 || notesCount > 0 || assignee) && (
-                        <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-1.5">
-                          <div className="flex items-center gap-2 text-[11px] text-walco-graphite-600">
+                      {/* Linha 3: Valor + indicadores e iniciais na mesma linha */}
+                      {(hasMoney || totalCheck > 0 || notesCount > 0 || assignee) && (
+                        <div className="mt-1.5 flex items-center justify-between gap-1.5">
+                          <div className="min-w-0 truncate text-xs font-extrabold leading-none text-walco-green-700">
+                            {hasMoney ? formatCurrencyBrl(Number(rec.total_brl)) : 'A orçar'}
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1.5 text-[10px] leading-none text-slate-500">
                             {totalCheck > 0 && (
                               <span
-                                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-semibold ${
+                                title={`Checklist: ${doneCount}/${totalCheck}`}
+                                className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-semibold ${
                                   doneCount === totalCheck
                                     ? 'bg-emerald-50 text-emerald-700'
                                     : 'bg-slate-100 text-walco-navy-900'
                                 }`}
                               >
-                                <CheckSquare className="h-3 w-3" />
+                                <CheckSquare className="h-2.5 w-2.5" />
                                 <span>
                                   {doneCount}/{totalCheck}
                                 </span>
                               </span>
                             )}
                             {notesCount > 0 && (
-                              <span className="inline-flex items-center gap-1 font-medium text-slate-500">
-                                <MessageSquare className="h-3 w-3" />
+                              <span
+                                title={`${notesCount} comentário(s)`}
+                                className="inline-flex items-center gap-0.5 font-medium text-slate-500"
+                              >
+                                <MessageSquare className="h-2.5 w-2.5" />
                                 <span>{notesCount}</span>
                               </span>
                             )}
-                          </div>
-
-                          {assignee && (
-                            <span
-                              title={`Responsável: ${assignee.full_name}`}
-                              className="inline-flex items-center gap-1 rounded-full bg-walco-navy-900/5 px-1.5 py-0.5 text-[10px] font-bold text-walco-navy-900"
-                            >
-                              <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-walco-navy-900 text-[9px] font-bold text-walco-green-400">
+                            {assignee && (
+                              <span
+                                title={`Responsável: ${assignee.full_name}`}
+                                className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-walco-navy-900 text-[9px] font-bold text-walco-green-400"
+                              >
                                 {getInitials(assignee.full_name)}
                               </span>
-                              <span className="max-w-[68px] truncate">
-                                {assignee.full_name.split(' ')[0]}
-                              </span>
-                            </span>
-                          )}
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -517,6 +533,7 @@ interface ProposalListViewProps {
   proposals: SavedCommercialProposal[];
   assignees: ProposalAssigneeOption[];
   canEdit: boolean;
+  readOnlyClient?: boolean;
   onCardClick: (record: SavedCommercialProposal) => void;
   onOpenEditor: (record: SavedCommercialProposal) => void;
   onExportPdf: (record: SavedCommercialProposal) => void;
@@ -528,6 +545,7 @@ export function ProposalListView({
   proposals,
   assignees,
   canEdit,
+  readOnlyClient = false,
   onCardClick,
   onOpenEditor,
   onExportPdf,
@@ -553,7 +571,7 @@ export function ProposalListView({
               <th className="px-4 py-3">Cliente / Objeto</th>
               <th className="px-4 py-3">Responsável</th>
               <th className="px-4 py-3">Etapa</th>
-              <th className="px-4 py-3">Checklist</th>
+              {!readOnlyClient && <th className="px-4 py-3">Checklist</th>}
               <th className="px-4 py-3">Valor Total</th>
               <th className="px-4 py-3 text-right">Ações</th>
             </tr>
@@ -617,28 +635,32 @@ export function ProposalListView({
                       </span>
                     )}
                   </td>
-                  <td className="px-4 py-3 align-top text-walco-graphite-600">
-                    {rec.checklist.length > 0 ? `${doneCheck}/${rec.checklist.length}` : '—'}
-                  </td>
+                  {!readOnlyClient && (
+                    <td className="px-4 py-3 align-top text-walco-graphite-600">
+                      {rec.checklist.length > 0 ? `${doneCheck}/${rec.checklist.length}` : '—'}
+                    </td>
+                  )}
                   <td className="px-4 py-3 align-top font-bold text-walco-navy-900">
                     {Number(rec.total_brl) > 0 ? formatCurrencyBrl(Number(rec.total_brl)) : 'A orçar'}
                   </td>
                   <td className="px-4 py-3 text-right align-top" onClick={(e) => e.stopPropagation()}>
                     <div className="inline-flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onOpenEditor(rec)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-walco-navy-900 hover:bg-walco-surface"
-                        title="Abrir Editor Completo"
-                      >
-                        <FileEdit className="h-3.5 w-3.5 text-walco-navy-600" />
-                        <span>Proposta</span>
-                      </button>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenEditor(rec)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-walco-navy-900 hover:bg-walco-surface"
+                          title="Abrir Editor Completo"
+                        >
+                          <FileEdit className="h-3.5 w-3.5 text-walco-navy-600" />
+                          <span>Proposta</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => onExportPdf(rec)}
                         className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-walco-navy-900 hover:bg-walco-surface"
-                        title="Baixar PDF"
+                        title="Baixar / Imprimir PDF"
                       >
                         <Download className="h-3.5 w-3.5 text-walco-green-600" />
                         <span>PDF</span>

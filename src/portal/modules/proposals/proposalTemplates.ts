@@ -1031,8 +1031,14 @@ export function createProposalFromTemplate(
     issuerSnapshot: issuer,
     issuer: {
       ...rebranded.issuer,
-      companyRegistration: rebranded.issuer.companyRegistration || issuer.cnpj || '',
-      companyAddress: rebranded.issuer.companyAddress || issuer.address || '',
+      name: issuer.defaultSignerName?.trim() || rebranded.issuer.name,
+      roleTitle: issuer.defaultSignerRole?.trim() || rebranded.issuer.roleTitle,
+      registration:
+        issuer.defaultSignerRegistration !== undefined
+          ? issuer.defaultSignerRegistration.trim()
+          : rebranded.issuer.registration,
+      companyRegistration: issuer.cnpj?.trim() || rebranded.issuer.companyRegistration || '',
+      companyAddress: issuer.address?.trim() || rebranded.issuer.companyAddress || '',
     },
   };
 }

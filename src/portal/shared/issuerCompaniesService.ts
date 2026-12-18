@@ -22,6 +22,9 @@ export const WALCO_DEFAULT_ISSUER: IssuerCompanySnapshot = {
   primaryColor: '#051C3D',
   accentColor: '#6EC414',
   proposalPrefix: 'WLC',
+  defaultSignerName: 'Wesley Costa',
+  defaultSignerRole: 'Responsável Técnico / Comercial',
+  defaultSignerRegistration: '',
 };
 
 const FALLBACK_ISSUER_RECORD: IssuerCompanyRecord = {
@@ -42,6 +45,10 @@ const FALLBACK_ISSUER_RECORD: IssuerCompanyRecord = {
   primary_color: WALCO_DEFAULT_ISSUER.primaryColor,
   accent_color: WALCO_DEFAULT_ISSUER.accentColor,
   proposal_prefix: WALCO_DEFAULT_ISSUER.proposalPrefix,
+  next_proposal_seq: 1,
+  default_signer_name: WALCO_DEFAULT_ISSUER.defaultSignerName ?? '',
+  default_signer_role: WALCO_DEFAULT_ISSUER.defaultSignerRole ?? '',
+  default_signer_registration: WALCO_DEFAULT_ISSUER.defaultSignerRegistration ?? '',
   is_default: true,
   is_active: true,
   sort_order: 10,
@@ -70,6 +77,9 @@ export function recordToSnapshot(rec: IssuerCompanyRecord): IssuerCompanySnapsho
     primaryColor: rec.primary_color || '#051C3D',
     accentColor: rec.accent_color || '#6EC414',
     proposalPrefix: (rec.proposal_prefix || 'WLC').toUpperCase(),
+    defaultSignerName: rec.default_signer_name ?? '',
+    defaultSignerRole: rec.default_signer_role ?? '',
+    defaultSignerRegistration: rec.default_signer_registration ?? '',
   };
 }
 
@@ -134,6 +144,9 @@ export interface UpsertIssuerCompanyInput {
   primary_color: string;
   accent_color: string;
   proposal_prefix: string;
+  default_signer_name?: string;
+  default_signer_role?: string;
+  default_signer_registration?: string;
   is_default?: boolean;
   is_active?: boolean;
   sort_order?: number;
@@ -172,6 +185,9 @@ export async function createIssuerCompany(
       primary_color: input.primary_color || '#051C3D',
       accent_color: input.accent_color || '#6EC414',
       proposal_prefix: cleanPrefix,
+      default_signer_name: (input.default_signer_name ?? '').trim(),
+      default_signer_role: (input.default_signer_role ?? '').trim(),
+      default_signer_registration: (input.default_signer_registration ?? '').trim(),
       is_default: Boolean(input.is_default),
       is_active: input.is_active ?? true,
       sort_order: input.sort_order ?? 100,
@@ -213,6 +229,15 @@ export async function updateIssuerCompany(
   if (typeof patch.website_url === 'string') sanitized.website_url = patch.website_url.trim();
   if (typeof patch.proposal_prefix === 'string') {
     sanitized.proposal_prefix = patch.proposal_prefix.trim().toUpperCase();
+  }
+  if (typeof patch.default_signer_name === 'string') {
+    sanitized.default_signer_name = patch.default_signer_name.trim();
+  }
+  if (typeof patch.default_signer_role === 'string') {
+    sanitized.default_signer_role = patch.default_signer_role.trim();
+  }
+  if (typeof patch.default_signer_registration === 'string') {
+    sanitized.default_signer_registration = patch.default_signer_registration.trim();
   }
 
   const { data, error } = await supabase

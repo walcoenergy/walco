@@ -35,7 +35,7 @@ export const PORTAL_MODULES: PortalModuleDefinition[] = [
     description:
       'Emissão, histórico e geração de PDF executivo de propostas comerciais e técnicas da Walco.',
     icon: 'file-text',
-    allowedRoles: ['admin', 'operador'],
+    allowedRoles: ['admin', 'operador', 'cliente'],
     requiresExplicitGrant: true,
     routeHash: '#/modulo/propostas',
     component: CommercialProposalModule,

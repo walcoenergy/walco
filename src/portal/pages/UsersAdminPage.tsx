@@ -125,6 +125,12 @@ export function UsersAdminPage() {
     void loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 15_000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
   const userNameById = useMemo(() => {
     const map: Record<string, string> = {};
     for (const u of users) {
@@ -739,7 +745,19 @@ export function UsersAdminPage() {
                     <select
                       id="cu-role"
                       value={newRole}
-                      onChange={(e) => setNewRole(e.target.value as UserRole)}
+                      onChange={(e) => {
+                        const nextRole = e.target.value as UserRole;
+                        setNewRole(nextRole);
+                        if (nextRole === 'cliente') {
+                          setNewGrants((prev) => ({
+                            ...prev,
+                            propostas: {
+                              canView: prev.propostas?.canView ?? false,
+                              canEdit: false,
+                            },
+                          }));
+                        }
+                      }}
                       className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-walco-navy-600 focus:outline-none"
                     >
                       {USER_ROLES.map((r) => (
@@ -812,12 +830,20 @@ export function UsersAdminPage() {
                     <div className="mt-3 space-y-2">
                       {manageableModules.map((m) => {
                         const grant = newGrants[m.slug] ?? { canView: false, canEdit: false };
+                        const lockReadOnly = newRole === 'cliente' && m.slug === 'propostas';
                         return (
                           <div
                             key={m.slug}
                             className="flex items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 text-xs"
                           >
-                            <span className="font-semibold text-walco-navy-900">{m.name}</span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-walco-navy-900">{m.name}</span>
+                              {lockReadOnly && (
+                                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-amber-200">
+                                  Somente Visualização
+                                </span>
+                              )}
+                            </div>
                             <div className="flex items-center gap-4">
                               <label className="inline-flex items-center gap-1.5">
                                 <input
@@ -828,24 +854,29 @@ export function UsersAdminPage() {
                                       ...prev,
                                       [m.slug]: {
                                         canView: e.target.checked,
-                                        canEdit: e.target.checked ? grant.canEdit : false,
+                                        canEdit:
+                                          e.target.checked && !lockReadOnly ? grant.canEdit : false,
                                       },
                                     }))
                                   }
                                 />
                                 <span>Visualizar</span>
                               </label>
-                              <label className="inline-flex items-center gap-1.5">
+                              <label
+                                className={`inline-flex items-center gap-1.5 ${
+                                  lockReadOnly ? 'cursor-not-allowed opacity-45' : ''
+                                }`}
+                              >
                                 <input
                                   type="checkbox"
-                                  disabled={!grant.canView}
-                                  checked={grant.canView && grant.canEdit}
+                                  disabled={!grant.canView || lockReadOnly}
+                                  checked={grant.canView && grant.canEdit && !lockReadOnly}
                                   onChange={(e) =>
                                     setNewGrants((prev) => ({
                                       ...prev,
                                       [m.slug]: {
                                         canView: true,
-                                        canEdit: e.target.checked,
+                                        canEdit: lockReadOnly ? false : e.target.checked,
                                       },
                                     }))
                                   }
@@ -969,7 +1000,19 @@ export function UsersAdminPage() {
                     <select
                       id="eu-role"
                       value={editRole}
-                      onChange={(e) => setEditRole(e.target.value as UserRole)}
+                      onChange={(e) => {
+                        const nextRole = e.target.value as UserRole;
+                        setEditRole(nextRole);
+                        if (nextRole === 'cliente') {
+                          setEditGrants((prev) => ({
+                            ...prev,
+                            propostas: {
+                              canView: prev.propostas?.canView ?? false,
+                              canEdit: false,
+                            },
+                          }));
+                        }
+                      }}
                       className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-walco-navy-600 focus:outline-none"
                     >
                       {USER_ROLES.map((r) => (
@@ -1013,12 +1056,20 @@ export function UsersAdminPage() {
                       <div className="mt-3 space-y-2">
                         {manageableModules.map((m) => {
                           const grant = editGrants[m.slug] ?? { canView: false, canEdit: false };
+                          const lockReadOnly = editRole === 'cliente' && m.slug === 'propostas';
                           return (
                             <div
                               key={m.slug}
                               className="flex items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 text-xs"
                             >
-                              <span className="font-semibold text-walco-navy-900">{m.name}</span>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-semibold text-walco-navy-900">{m.name}</span>
+                                {lockReadOnly && (
+                                  <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-amber-200">
+                                    Somente Visualização
+                                  </span>
+                                )}
+                              </div>
                               <div className="flex items-center gap-4">
                                 <label className="inline-flex items-center gap-1.5">
                                   <input
@@ -1029,24 +1080,31 @@ export function UsersAdminPage() {
                                         ...prev,
                                         [m.slug]: {
                                           canView: e.target.checked,
-                                          canEdit: e.target.checked ? grant.canEdit : false,
+                                          canEdit:
+                                            e.target.checked && !lockReadOnly
+                                              ? grant.canEdit
+                                              : false,
                                         },
                                       }))
                                     }
                                   />
                                   <span>Visualizar</span>
                                 </label>
-                                <label className="inline-flex items-center gap-1.5">
+                                <label
+                                  className={`inline-flex items-center gap-1.5 ${
+                                    lockReadOnly ? 'cursor-not-allowed opacity-45' : ''
+                                  }`}
+                                >
                                   <input
                                     type="checkbox"
-                                    disabled={!grant.canView}
-                                    checked={grant.canView && grant.canEdit}
+                                    disabled={!grant.canView || lockReadOnly}
+                                    checked={grant.canView && grant.canEdit && !lockReadOnly}
                                     onChange={(e) =>
                                       setEditGrants((prev) => ({
                                         ...prev,
                                         [m.slug]: {
                                           canView: true,
-                                          canEdit: e.target.checked,
+                                          canEdit: lockReadOnly ? false : e.target.checked,
                                         },
                                       }))
                                     }

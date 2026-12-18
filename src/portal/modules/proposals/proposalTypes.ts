@@ -187,6 +187,9 @@ export interface IssuerCompanySnapshot {
   primaryColor: string;
   accentColor: string;
   proposalPrefix: string;
+  defaultSignerName?: string;
+  defaultSignerRole?: string;
+  defaultSignerRegistration?: string;
 }
 
 export interface IssuerCompanyRecord {
@@ -207,6 +210,10 @@ export interface IssuerCompanyRecord {
   primary_color: string;
   accent_color: string;
   proposal_prefix: string;
+  next_proposal_seq?: number;
+  default_signer_name?: string;
+  default_signer_role?: string;
+  default_signer_registration?: string;
   is_default: boolean;
   is_active: boolean;
   sort_order: number;
@@ -224,6 +231,7 @@ export interface ProposalDraft {
   category: ProposalCategory;
   status: ProposalStatus;
   assignedTo?: string | null;
+  clientUserId?: string | null;
   lossReason?: string | null;
   issueDate: string;
   validUntil: string;
@@ -286,6 +294,7 @@ export interface SavedCommercialProposal {
   updated_at: string;
   issuer_company_id: string | null;
   assigned_to: string | null;
+  client_user_id?: string | null;
   stage_order: number;
   loss_reason: string | null;
   checklist: ProposalChecklistItem[];
