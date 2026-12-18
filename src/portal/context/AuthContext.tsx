@@ -296,7 +296,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!profile || !profile.is_active) return false;
       if (profile.role === 'admin') return true;
       if (slug === 'painel') return true;
-      if (slug === 'usuarios') return false;
+      if (slug === 'usuarios' || slug === 'empresas') return false;
 
       const explicit = permissions[slug];
       if (!explicit) return false;

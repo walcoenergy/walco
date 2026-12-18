@@ -4,6 +4,7 @@ import {
   computeProposalTotals,
   createProposalFromTemplate,
   DEFAULT_KANBAN_STAGES,
+  DEFAULT_PROPOSAL_VALIDITY_DAYS,
   getCoverThemesForCategory,
   getDefaultCoverThemeForCategory,
   normalizeProposalStageSlug,
@@ -11,6 +12,7 @@ import {
   todayIso,
 } from './proposalTemplates';
 import type {
+  IssuerCompanySnapshot,
   KanbanStageColor,
   KanbanStageRecord,
   ProposalActivityNote,
@@ -27,6 +29,7 @@ function normalizeRecord(rawRec: SavedCommercialProposal): SavedCommercialPropos
   return {
     ...rawRec,
     status: normalizeProposalStageSlug(rawRec.status),
+    issuer_company_id: rawRec.issuer_company_id ?? null,
     assigned_to: rawRec.assigned_to ?? null,
     stage_order: Number(rawRec.stage_order) || 0,
     loss_reason: rawRec.loss_reason ?? null,
@@ -52,6 +55,8 @@ function mergeDraftPayload(record: SavedCommercialProposal): ProposalDraft {
     ...raw,
     id: record.id,
     proposalNumber: record.proposal_number || raw.proposalNumber || base.proposalNumber,
+    issuerCompanyId: record.issuer_company_id ?? raw.issuerCompanyId ?? null,
+    issuerSnapshot: raw.issuerSnapshot ?? null,
     title: record.title || raw.title || base.title,
     category,
     status: normalizeProposalStageSlug(record.status || raw.status || base.status),
@@ -282,18 +287,26 @@ export async function createQuickProposalCard(input: {
   initialNote: string;
   authorName: string;
   seqHint: number;
+  issuer?: IssuerCompanySnapshot | null;
 }): Promise<{ item: SavedCommercialProposal | null; error: string | null }> {
   if (!supabase) {
     return { item: null, error: 'Conexão Supabase não configurada neste ambiente.' };
   }
 
-  const base = createProposalFromTemplate(input.category, input.authorName, input.seqHint);
+  const base = createProposalFromTemplate(
+    input.category,
+    input.authorName,
+    input.seqHint,
+    input.issuer
+  );
   const draftTitle = `${PROPOSAL_CATEGORY_LABELS[input.category]} — ${input.clientName.trim()}`;
   const cleanPayload: ProposalDraft = {
     ...base,
     id: undefined,
     status: input.stageSlug,
     assignedTo: input.assignedTo,
+    issuerCompanyId: input.issuer?.id ?? null,
+    issuerSnapshot: input.issuer ?? null,
     title: draftTitle,
     client: {
       ...base.client,
@@ -307,7 +320,7 @@ export async function createQuickProposalCard(input: {
     notes.push({
       id: `note-${Date.now().toString(36)}`,
       authorId: input.userId,
-      authorName: input.authorName || 'Equipe Walco',
+      authorName: input.authorName || `Equipe ${input.issuer?.brandName || 'Walco'}`,
       text: input.initialNote.trim(),
       createdAt: new Date().toISOString(),
       kind: 'note',
@@ -318,6 +331,7 @@ export async function createQuickProposalCard(input: {
     .from('commercial_proposals')
     .insert({
       user_id: input.userId,
+      issuer_company_id: input.issuer?.id ?? null,
       assigned_to: input.assignedTo || input.userId,
       proposal_number: base.proposalNumber,
       title: draftTitle,
@@ -361,12 +375,16 @@ export async function saveCommercialProposal(
     id: undefined,
   };
 
+  const prefix = draft.issuerSnapshot?.proposalPrefix || 'WLC';
+  const brandFallback = draft.issuerSnapshot?.brandName || 'Walco';
+
   const row = {
     user_id: userId,
+    issuer_company_id: draft.issuerCompanyId ?? null,
     assigned_to: draft.assignedTo ?? userId,
     loss_reason: draft.lossReason?.trim() || null,
-    proposal_number: draft.proposalNumber.trim() || 'WLC-SEM-NUMERO',
-    title: draft.title.trim() || 'Proposta Comercial Walco',
+    proposal_number: draft.proposalNumber.trim() || `${prefix}-SEM-NUMERO`,
+    title: draft.title.trim() || `Proposta Comercial ${brandFallback}`,
     category: draft.category,
     status: normalizedStatus,
     client_name: draft.client.name.trim(),
@@ -388,6 +406,7 @@ export async function saveCommercialProposal(
     const { data, error } = await supabase
       .from('commercial_proposals')
       .update({
+        issuer_company_id: row.issuer_company_id,
         assigned_to: row.assigned_to,
         loss_reason: row.loss_reason,
         proposal_number: row.proposal_number,
@@ -474,7 +493,7 @@ export async function duplicateCommercialProposal(
     assignedTo: record.assigned_to ?? userId,
     lossReason: null,
     issueDate,
-    validUntil: addDaysIso(issueDate, 15),
+    validUntil: addDaysIso(issueDate, DEFAULT_PROPOSAL_VALIDITY_DAYS),
   };
 
   return saveCommercialProposal(userId, duplicatedDraft);

@@ -20,6 +20,7 @@ import {
   PROPOSAL_CATEGORY_LABELS,
 } from './proposalTemplates';
 import type {
+  IssuerCompanyRecord,
   KanbanStageRecord,
   ProposalAssigneeOption,
   ProposalCategory,
@@ -43,6 +44,7 @@ export interface QuickAddCardPayload {
   clientPhone: string;
   category: ProposalCategory;
   assignedTo: string | null;
+  issuerCompanyId?: string | null;
   initialNote: string;
 }
 
@@ -50,6 +52,8 @@ interface ProposalKanbanBoardProps {
   stages: KanbanStageRecord[];
   proposals: SavedCommercialProposal[];
   assignees: ProposalAssigneeOption[];
+  issuers?: IssuerCompanyRecord[];
+  defaultIssuerId?: string | null;
   currentUserId: string | null;
   canEdit: boolean;
   boardLayout?: KanbanBoardLayout;
@@ -63,6 +67,8 @@ export function ProposalKanbanBoard({
   stages,
   proposals,
   assignees,
+  issuers = [],
+  defaultIssuerId = null,
   currentUserId,
   canEdit,
   boardLayout = 'horizontal',
@@ -85,10 +91,12 @@ export function ProposalKanbanBoard({
   const [quickPhone, setQuickPhone] = useState('');
   const [quickCategory, setQuickCategory] = useState<ProposalCategory>('solar_bess');
   const [quickAssignee, setQuickAssignee] = useState<string>(currentUserId ?? '');
+  const [quickIssuerId, setQuickIssuerId] = useState<string>(defaultIssuerId ?? '');
   const [quickNote, setQuickNote] = useState('');
   const [creatingQuick, setCreatingQuick] = useState(false);
 
   const assigneeById = new Map(assignees.map((a) => [a.id, a]));
+  const issuerById = new Map(issuers.map((c) => [c.id, c]));
 
   const openQuickAdd = (stageSlug: string) => {
     setAddingStageSlug(stageSlug);
@@ -96,6 +104,7 @@ export function ProposalKanbanBoard({
     setQuickPhone('');
     setQuickCategory('solar_bess');
     setQuickAssignee(currentUserId ?? assignees[0]?.id ?? '');
+    setQuickIssuerId(defaultIssuerId ?? issuers[0]?.id ?? '');
     setQuickNote('');
   };
 
@@ -109,6 +118,7 @@ export function ProposalKanbanBoard({
       clientPhone: quickPhone.trim(),
       category: quickCategory,
       assignedTo: quickAssignee || null,
+      issuerCompanyId: quickIssuerId || null,
       initialNote: quickNote.trim(),
     });
     setCreatingQuick(false);
@@ -278,6 +288,9 @@ export function ProposalKanbanBoard({
 
                 {cards.map((rec) => {
                   const assignee = rec.assigned_to ? assigneeById.get(rec.assigned_to) : null;
+                  const cardIssuer = rec.issuer_company_id
+                    ? issuerById.get(rec.issuer_company_id)
+                    : null;
                   const doneCount = rec.checklist.filter((c) => c.done).length;
                   const totalCheck = rec.checklist.length;
                   const notesCount = rec.activity_notes.length;
@@ -305,11 +318,18 @@ export function ProposalKanbanBoard({
                         draggingId === rec.id ? 'opacity-50' : ''
                       }`}
                     >
-                      {/* Linha superior: categoria e número */}
-                      <div className="flex items-center justify-between gap-1.5 text-[10px]">
-                        <span className="truncate rounded-md bg-walco-surface px-1.5 py-0.5 font-bold text-walco-navy-800">
-                          {PROPOSAL_CATEGORY_LABELS[rec.category]}
-                        </span>
+                      {/* Linha superior: categoria, empresa e número */}
+                      <div className="flex items-center justify-between gap-1 text-[10px]">
+                        <div className="flex min-w-0 items-center gap-1">
+                          {issuers.length > 1 && (
+                            <span className="shrink-0 rounded bg-walco-navy-900 px-1.5 py-0.5 text-[9px] font-extrabold text-walco-green-400 uppercase">
+                              {cardIssuer?.brand_name || rec.payload?.issuerSnapshot?.brandName || 'Walco'}
+                            </span>
+                          )}
+                          <span className="truncate rounded-md bg-walco-surface px-1.5 py-0.5 font-bold text-walco-navy-800">
+                            {PROPOSAL_CATEGORY_LABELS[rec.category]}
+                          </span>
+                        </div>
                         <span className="shrink-0 font-mono font-semibold text-slate-400">
                           {hasMoney ? rec.proposal_number : 'LEAD'}
                         </span>
@@ -404,6 +424,19 @@ export function ProposalKanbanBoard({
                     placeholder="Telefone / WhatsApp"
                     className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
                   />
+                  {issuers.length > 1 && (
+                    <select
+                      value={quickIssuerId}
+                      onChange={(e) => setQuickIssuerId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold text-walco-navy-900"
+                    >
+                      {issuers.map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          Empresa: {emp.brand_name} ({emp.proposal_prefix})
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <select
                     value={quickCategory}
                     onChange={(e) => setQuickCategory(e.target.value as ProposalCategory)}

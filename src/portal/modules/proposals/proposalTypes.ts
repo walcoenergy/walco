@@ -1,4 +1,5 @@
 import type { SolarOrientation } from '../solar-calculator/solarCities';
+import type { PaybackConfig } from '../solar-calculator/solarPaybackMath';
 
 export type ProposalCategory =
   | 'servicos_eletricos'
@@ -169,9 +170,55 @@ export interface ProposalSolarAttachment {
   regulatoryClass: 'microgeracao' | 'minigeracao';
 }
 
+export interface IssuerCompanySnapshot {
+  id: string | null;
+  brandName: string;
+  legalName: string;
+  slogan: string;
+  cnpj: string;
+  address: string;
+  location: string;
+  phoneDisplay: string;
+  whatsappDigits: string;
+  email: string;
+  websiteUrl: string;
+  logoLightUrl: string;
+  logoDarkUrl: string;
+  primaryColor: string;
+  accentColor: string;
+  proposalPrefix: string;
+}
+
+export interface IssuerCompanyRecord {
+  id: string;
+  slug: string;
+  brand_name: string;
+  legal_name: string;
+  slogan: string;
+  cnpj: string;
+  address: string;
+  location: string;
+  phone_display: string;
+  whatsapp_digits: string;
+  email: string;
+  website_url: string;
+  logo_light_url: string;
+  logo_dark_url: string;
+  primary_color: string;
+  accent_color: string;
+  proposal_prefix: string;
+  is_default: boolean;
+  is_active: boolean;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ProposalDraft {
   id?: string;
   proposalNumber: string;
+  issuerCompanyId?: string | null;
+  issuerSnapshot?: IssuerCompanySnapshot | null;
   title: string;
   subtitle: string;
   category: ProposalCategory;
@@ -196,6 +243,7 @@ export interface ProposalDraft {
   closingMessage: string;
   options: ProposalVisualOptions;
   solarAttachment: ProposalSolarAttachment | null;
+  paybackConfig?: Partial<PaybackConfig>;
 }
 
 export interface ProposalPricedRow {
@@ -236,6 +284,7 @@ export interface SavedCommercialProposal {
   payload: ProposalDraft;
   created_at: string;
   updated_at: string;
+  issuer_company_id: string | null;
   assigned_to: string | null;
   stage_order: number;
   loss_reason: string | null;

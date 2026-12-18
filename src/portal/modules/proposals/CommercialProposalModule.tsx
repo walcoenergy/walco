@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Building2,
   Calculator,
   CheckCircle2,
   ChevronDown,
@@ -31,10 +32,18 @@ import {
   StretchHorizontal,
   Sun,
   Trash2,
+  TrendingUp,
   X,
   Zap,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import {
+  getDefaultIssuer,
+  listIssuerCompanies,
+  recordToSnapshot,
+  WALCO_DEFAULT_ISSUER,
+} from '../../shared/issuerCompaniesService';
+import { rebrandDraftTexts, swapProposalNumberPrefix } from './issuerBranding';
 import {
   CUSTOM_CITY_KEY,
   findBestMatchingCityKey,
@@ -43,6 +52,11 @@ import {
   type SolarOrientation,
 } from '../solar-calculator/solarCities';
 import { calculateSolarEstimate } from '../solar-calculator/solarMath';
+import {
+  calculateSolarPayback,
+  DEFAULT_PAYBACK_CONFIG,
+  type PaybackConfig,
+} from '../solar-calculator/solarPaybackMath';
 import {
   listSolarSimulations,
   saveSolarSimulation,
@@ -82,10 +96,12 @@ import {
   updateProposalCardMeta,
 } from './proposalsService';
 import {
+  addDaysIso,
   buildProposalWhatsappSummary,
   computeProposalTotals,
   createProposalFromTemplate,
   DEFAULT_KANBAN_STAGES,
+  DEFAULT_PROPOSAL_VALIDITY_DAYS,
   formatCurrencyBrl,
   formatIsoDateBr,
   getCoverThemesForCategory,
@@ -96,6 +112,8 @@ import {
   PROPOSAL_CATEGORY_LABELS,
 } from './proposalTemplates';
 import type {
+  IssuerCompanyRecord,
+  IssuerCompanySnapshot,
   KanbanStageRecord,
   ProposalActivityNote,
   ProposalAssigneeOption,
@@ -151,7 +169,7 @@ const EDITOR_STEPS: Array<{ step: EditorStep; title: string; short: string }> = 
   { step: 2, title: '2. Escopo & Prazo', short: 'Escopo & Prazo' },
   { step: 3, title: '3. Investimento & Pagamento', short: 'Investimento' },
   { step: 4, title: '4. Garantia & Termos', short: 'Termos' },
-  { step: 5, title: '5. Anexo Técnico Solar', short: 'Anexo Solar' },
+  { step: 5, title: '5. Geração & Payback', short: 'Geração & Payback' },
 ];
 
 const QUICK_TEMPLATE_BUTTONS: Array<{ key: ProposalTemplateKey; label: string }> = [
@@ -173,8 +191,15 @@ function readInitialDraft(issuerName: string): ProposalDraft {
         const safeTheme = validKeys.includes(parsed.options?.coverTheme)
           ? parsed.options.coverTheme
           : getDefaultCoverThemeForCategory(category);
+        const migratedValidUntil =
+          !parsed.id &&
+          parsed.issueDate &&
+          parsed.validUntil === addDaysIso(parsed.issueDate, 15)
+            ? addDaysIso(parsed.issueDate, DEFAULT_PROPOSAL_VALIDITY_DAYS)
+            : parsed.validUntil;
         return {
           ...parsed,
+          validUntil: migratedValidUntil,
           category,
           options: {
             ...parsed.options,
@@ -187,6 +212,70 @@ function readInitialDraft(issuerName: string): ProposalDraft {
     // Ignora falha no sessionStorage
   }
   return createProposalFromTemplate('adequacao_rsd', issuerName);
+}
+
+function parseFlexibleDecimal(raw: string): number {
+  const clean = raw.replace(/\s+/g, '').replace(/[^0-9.,]/g, '');
+  if (!clean) return 0;
+  let normalized = clean;
+  if (clean.includes(',') && clean.includes('.')) {
+    normalized = clean.replace(/\./g, '').replace(',', '.');
+  } else if (clean.includes(',')) {
+    normalized = clean.replace(',', '.');
+  }
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+function formatDecimalInputValue(num: number): string {
+  return Number.isFinite(num) && num > 0 ? String(num).replace('.', ',') : '';
+}
+
+function DecimalValueInput({
+  value,
+  onChange,
+  disabled = false,
+  placeholder,
+  className,
+}: {
+  value: number;
+  onChange: (num: number) => void;
+  disabled?: boolean;
+  placeholder?: string;
+  className?: string;
+}) {
+  const [rawText, setRawText] = useState<string>(() => formatDecimalInputValue(value));
+  const focusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!focusedRef.current) {
+      setRawText(formatDecimalInputValue(value));
+    }
+  }, [value]);
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      disabled={disabled}
+      placeholder={placeholder}
+      value={disabled ? '' : rawText}
+      onFocus={() => {
+        focusedRef.current = true;
+      }}
+      onChange={(e) => {
+        const cleaned = e.target.value.replace(/[^0-9.,]/g, '');
+        setRawText(cleaned);
+        onChange(parseFlexibleDecimal(cleaned));
+      }}
+      onBlur={() => {
+        focusedRef.current = false;
+        const num = parseFlexibleDecimal(rawText);
+        setRawText(formatDecimalInputValue(num));
+      }}
+      className={className}
+    />
+  );
 }
 
 function readInitialViewMode(): ModuleViewMode {
@@ -283,6 +372,7 @@ export function CommercialProposalModule() {
 
   // Estado do Kanban Trello & Filtros
   const [stages, setStages] = useState<KanbanStageRecord[]>(DEFAULT_KANBAN_STAGES);
+  const [issuers, setIssuers] = useState<IssuerCompanyRecord[]>([]);
   const [assignees, setAssignees] = useState<ProposalAssigneeOption[]>([]);
   const [history, setHistory] = useState<SavedCommercialProposal[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
@@ -291,6 +381,7 @@ export function CommercialProposalModule() {
   const [historySearch, setHistorySearch] = useState('');
   const [assigneeFilter, setAssigneeFilter] = useState<'all' | 'mine' | string>('all');
   const [categoryFilter, setCategoryFilter] = useState<'all' | ProposalCategory>('all');
+  const [issuerFilter, setIssuerFilter] = useState<'all' | string>('all');
 
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [stagesModalOpen, setStagesModalOpen] = useState(false);
@@ -309,7 +400,7 @@ export function CommercialProposalModule() {
   const [quickDcKwp, setQuickDcKwp] = useState('');
   const [quickAcKw, setQuickAcKw] = useState('');
   const [quickCityKey, setQuickCityKey] = useState(SOLAR_CITIES[0].key);
-  const [quickCustomHsp, setQuickCustomHsp] = useState('5.15');
+  const [quickCustomHsp, setQuickCustomHsp] = useState('5.40');
   const [quickOrientation, setQuickOrientation] = useState<SolarOrientation>('norte');
   const [quickTiltDegrees, setQuickTiltDegrees] = useState('15');
   const [quickPrPercent, setQuickPrPercent] = useState('79');
@@ -361,9 +452,39 @@ export function CommercialProposalModule() {
     setHistoryLoading(false);
   }, []);
 
+  const defaultIssuer = useMemo(() => getDefaultIssuer(issuers), [issuers]);
+
+  const activeIssuerSnapshot = useMemo<IssuerCompanySnapshot>(() => {
+    if (draft.issuerSnapshot) return draft.issuerSnapshot;
+    const matched = draft.issuerCompanyId
+      ? issuers.find((c) => c.id === draft.issuerCompanyId)
+      : defaultIssuer;
+    return matched ? recordToSnapshot(matched) : WALCO_DEFAULT_ISSUER;
+  }, [draft.issuerSnapshot, draft.issuerCompanyId, issuers, defaultIssuer]);
+
   useEffect(() => {
     void loadStages();
     void loadHistory();
+    void listIssuerCompanies().then(({ data }) => {
+      setIssuers(data);
+      const def = getDefaultIssuer(data);
+      if (def) {
+        const snap = recordToSnapshot(def);
+        setDraft((prev) => {
+          if (prev.id || prev.issuerCompanyId || prev.issuerSnapshot) return prev;
+          return {
+            ...prev,
+            issuerCompanyId: snap.id,
+            issuerSnapshot: snap,
+            issuer: {
+              ...prev.issuer,
+              companyRegistration: prev.issuer.companyRegistration || snap.cnpj || '',
+              companyAddress: prev.issuer.companyAddress || snap.address || '',
+            },
+          };
+        });
+      }
+    });
     void listProposalAssignees().then(({ data }) => setAssignees(data));
     void listSolarSimulations(false).then(({ data }) => setSolarSims(data));
     void loadSolarPricingConfig().then(({ config }) => {
@@ -376,6 +497,7 @@ export function CommercialProposalModule() {
     const q = historySearch.trim().toLowerCase();
     return history.filter((item) => {
       if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
+      if (issuerFilter !== 'all' && item.issuer_company_id !== issuerFilter) return false;
       if (assigneeFilter === 'mine' && profile?.id) {
         if (item.assigned_to !== profile.id && item.user_id !== profile.id) return false;
       } else if (assigneeFilter !== 'all' && assigneeFilter !== 'mine') {
@@ -388,7 +510,7 @@ export function CommercialProposalModule() {
         item.title.toLowerCase().includes(q)
       );
     });
-  }, [history, historySearch, categoryFilter, assigneeFilter, profile?.id]);
+  }, [history, historySearch, categoryFilter, issuerFilter, assigneeFilter, profile?.id]);
 
   const selectedCard = useMemo(
     () => (selectedCardId ? history.find((h) => h.id === selectedCardId) ?? null : null),
@@ -481,6 +603,37 @@ export function CommercialProposalModule() {
   const totals = useMemo(() => computeProposalTotals(draft), [draft]);
   const amountInWords = useMemo(() => numberToBrlWords(totals.totalBrl), [totals.totalBrl]);
 
+  const resolvedPaybackConfig = useMemo(
+    () => ({
+      ...DEFAULT_PAYBACK_CONFIG,
+      ...(draft.paybackConfig ?? {}),
+    }),
+    [draft.paybackConfig]
+  );
+
+  const paybackPreview = useMemo(() => {
+    if (draft.category !== 'solar_bess' || !draft.solarAttachment || totals.totalBrl <= 0) {
+      return null;
+    }
+    return calculateSolarPayback({
+      investmentBrl: totals.totalBrl,
+      year1AnnualKwh: draft.solarAttachment.annualKwh,
+      tariffBrl: draft.solarAttachment.tariffBrl,
+      config: resolvedPaybackConfig,
+    });
+  }, [draft.category, draft.solarAttachment, totals.totalBrl, resolvedPaybackConfig]);
+
+  const updatePaybackConfig = (patch: Partial<PaybackConfig>) => {
+    setDraft((prev) => ({
+      ...prev,
+      paybackConfig: {
+        ...DEFAULT_PAYBACK_CONFIG,
+        ...(prev.paybackConfig ?? {}),
+        ...patch,
+      },
+    }));
+  };
+
   // ---------------------------------------------------------------------------
   // AÇÕES DO QUADRO TRELLO
   // ---------------------------------------------------------------------------
@@ -567,6 +720,10 @@ export function CommercialProposalModule() {
 
   const handleQuickCreateCard = async (payload: QuickAddCardPayload): Promise<boolean> => {
     if (!canEdit || !profile) return false;
+    const issuerRec = payload.issuerCompanyId
+      ? issuers.find((c) => c.id === payload.issuerCompanyId) ?? defaultIssuer
+      : defaultIssuer;
+    const issuerSnapshot = issuerRec ? recordToSnapshot(issuerRec) : null;
     const { item, error } = await createQuickProposalCard({
       userId: profile.id,
       stageSlug: payload.stageSlug,
@@ -577,6 +734,7 @@ export function CommercialProposalModule() {
       initialNote: payload.initialNote,
       authorName: profile.full_name,
       seqHint: history.length + 1,
+      issuer: issuerSnapshot,
     });
     if (error || !item) {
       setToast({ type: 'err', text: `Erro ao criar cartão: ${error ?? 'falha'}` });
@@ -630,11 +788,44 @@ export function CommercialProposalModule() {
     }));
   };
 
+  const handleChangeIssuer = (targetId: string) => {
+    const rec = issuers.find((c) => c.id === targetId);
+    if (!rec) return;
+    const from = draft.issuerSnapshot ?? WALCO_DEFAULT_ISSUER;
+    const to = recordToSnapshot(rec);
+    setDraft((prev) => ({
+      ...rebrandDraftTexts(prev, from, to),
+      proposalNumber: swapProposalNumberPrefix(
+        prev.proposalNumber,
+        from.proposalPrefix,
+        to.proposalPrefix
+      ),
+      issuerCompanyId: to.id,
+      issuerSnapshot: to,
+      issuer: {
+        ...prev.issuer,
+        companyRegistration:
+          !prev.issuer.companyRegistration || prev.issuer.companyRegistration === from.cnpj
+            ? to.cnpj
+            : prev.issuer.companyRegistration,
+        companyAddress:
+          !prev.issuer.companyAddress || prev.issuer.companyAddress === from.address
+            ? to.address
+            : prev.issuer.companyAddress,
+      },
+    }));
+    setToast({
+      type: 'ok',
+      text: `Empresa emissora alterada para "${rec.brand_name}". Textos, numeração e PDF atualizados.`,
+    });
+  };
+
   const handleApplyTemplate = (key: ProposalTemplateKey) => {
     const fresh = createProposalFromTemplate(
       key,
       profile?.full_name ?? draft.issuer.name,
-      history.length + 1
+      history.length + 1,
+      activeIssuerSnapshot
     );
     if (draft.client.name.trim() && !draft.id) {
       fresh.client = { ...draft.client };
@@ -644,6 +835,8 @@ export function CommercialProposalModule() {
       fresh.status = draft.status;
       fresh.assignedTo = draft.assignedTo;
       fresh.proposalNumber = draft.proposalNumber;
+      fresh.issuerCompanyId = draft.issuerCompanyId;
+      fresh.issuerSnapshot = draft.issuerSnapshot;
     } else {
       fresh.assignedTo = profile?.id ?? null;
     }
@@ -658,7 +851,8 @@ export function CommercialProposalModule() {
     const fresh = createProposalFromTemplate(
       'adequacao_rsd',
       profile?.full_name ?? '',
-      history.length + 1
+      history.length + 1,
+      activeIssuerSnapshot
     );
     fresh.status = 'em_orcamento';
     fresh.assignedTo = profile?.id ?? null;
@@ -1070,23 +1264,39 @@ export function CommercialProposalModule() {
   };
 
   const handleExportPdf = async (targetDraft: ProposalDraft = draft) => {
-    const hasAnnex = Boolean(
-      targetDraft.options.includeSolarAttachment && targetDraft.solarAttachment
-    );
-    if (!hasAnnex && viewMode === 'editor') {
-      const proceed = window.confirm(
-        'Esta proposta ainda não possui o Anexo Técnico (Estimativa de Geração Solar).\n\nDeseja gerar o PDF mesmo assim sem o Anexo Técnico?\n(Clique em Cancelar para ir à Etapa 5 e anexar os dados de kWp/kW antes.)'
-      );
-      if (!proceed) {
-        setEditorStep(5);
-        return;
-      }
+    const isSolarCategory = targetDraft.category === 'solar_bess';
+    const targetTotals = computeProposalTotals(targetDraft);
+
+    if (isSolarCategory && !targetDraft.solarAttachment) {
+      setToast({
+        type: 'err',
+        text: 'Propostas de Energia Solar FV/BESS exigem o Anexo Técnico de Geração (Etapa 5) antes de gerar o PDF.',
+      });
+      if (viewMode === 'editor') setEditorStep(5);
+      return;
     }
+
+    if (isSolarCategory && targetTotals.totalBrl <= 0) {
+      setToast({
+        type: 'err',
+        text: 'Informe o Valor de Investimento (Etapa 3) maior que zero para gerar a Estimativa de Payback obrigatória nas propostas solares.',
+      });
+      if (viewMode === 'editor') setEditorStep(3);
+      return;
+    }
+
+    const effectiveDraft: ProposalDraft = {
+      ...targetDraft,
+      options: {
+        ...targetDraft.options,
+        includeSolarAttachment: isSolarCategory,
+      },
+    };
 
     setExportingPdf(true);
     setToast(null);
     try {
-      const fileName = await exportCommercialProposalPdf(targetDraft);
+      const fileName = await exportCommercialProposalPdf(effectiveDraft);
       setToast({
         type: 'ok',
         text: `PDF gerado com sucesso: ${fileName}`,
@@ -1275,6 +1485,21 @@ export function CommercialProposalModule() {
                 ))}
               </select>
 
+              {issuers.length > 1 && (
+                <select
+                  value={issuerFilter}
+                  onChange={(e) => setIssuerFilter(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-walco-graphite-900"
+                >
+                  <option value="all">Todas as empresas</option>
+                  {issuers.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.brand_name} ({emp.proposal_prefix})
+                    </option>
+                  ))}
+                </select>
+              )}
+
               <button
                 type="button"
                 onClick={() => void loadHistory()}
@@ -1438,6 +1663,8 @@ export function CommercialProposalModule() {
               stages={displayedStages}
               proposals={filteredHistory}
               assignees={assignees}
+              issuers={issuers}
+              defaultIssuerId={defaultIssuer?.id ?? null}
               currentUserId={profile?.id ?? null}
               canEdit={canEdit}
               boardLayout={boardLayout}
@@ -1618,6 +1845,76 @@ export function CommercialProposalModule() {
               {/* ================= ETAPA 1: CLIENTE & CAPA ================= */}
               {editorStep === 1 && (
                 <>
+                  {/* Seletor de Empresa Emissora */}
+                  <section className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5">
+                    <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-11 w-24 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-walco-surface p-1.5">
+                          {activeIssuerSnapshot.logoLightUrl || activeIssuerSnapshot.logoDarkUrl ? (
+                            <img
+                              src={
+                                activeIssuerSnapshot.logoLightUrl ||
+                                activeIssuerSnapshot.logoDarkUrl
+                              }
+                              alt={activeIssuerSnapshot.brandName}
+                              className="max-h-full max-w-full object-contain"
+                            />
+                          ) : (
+                            <Building2 className="h-5 w-5 text-walco-navy-900" />
+                          )}
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold tracking-wider text-walco-navy-900 uppercase">
+                            Empresa Emissora da Proposta
+                          </label>
+                          <p className="text-[11px] text-walco-graphite-600">
+                            Define logo, razão social, contatos, prefixo e textos enviados ao
+                            cliente.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={
+                            draft.issuerCompanyId ||
+                            issuers.find(
+                              (c) =>
+                                c.proposal_prefix === activeIssuerSnapshot.proposalPrefix ||
+                                c.brand_name === activeIssuerSnapshot.brandName
+                            )?.id ||
+                            ''
+                          }
+                          onChange={(e) => handleChangeIssuer(e.target.value)}
+                          disabled={issuers.length <= 1}
+                          className="min-w-[220px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-walco-navy-900 focus:border-walco-navy-600 focus:outline-none disabled:bg-walco-surface"
+                        >
+                          {issuers.length > 0 ? (
+                            issuers.map((emp) => (
+                              <option key={emp.id} value={emp.id}>
+                                {emp.brand_name} ({emp.proposal_prefix}) — {emp.legal_name}
+                              </option>
+                            ))
+                          ) : (
+                            <option value="">
+                              {activeIssuerSnapshot.brandName} ({activeIssuerSnapshot.proposalPrefix}
+                              )
+                            </option>
+                          )}
+                        </select>
+
+                        {isAdmin && (
+                          <a
+                            href="#/empresas"
+                            className="rounded-xl border border-slate-300 bg-walco-surface px-3 py-2 text-[11px] font-bold text-walco-navy-900 hover:bg-slate-200/70"
+                          >
+                            Gerenciar Empresas
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </section>
+
                   {/* Modelos Rápidos */}
                   <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm">
                     <div className="flex flex-wrap items-center gap-2">
@@ -1970,7 +2267,16 @@ export function CommercialProposalModule() {
                         <input
                           type="date"
                           value={draft.issueDate}
-                          onChange={(e) => setDraft((p) => ({ ...p, issueDate: e.target.value }))}
+                          onChange={(e) => {
+                            const nextIssue = e.target.value;
+                            setDraft((p) => ({
+                              ...p,
+                              issueDate: nextIssue,
+                              validUntil: nextIssue
+                                ? addDaysIso(nextIssue, DEFAULT_PROPOSAL_VALIDITY_DAYS)
+                                : p.validUntil,
+                            }));
+                          }}
                           className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                         />
                       </div>
@@ -2414,18 +2720,16 @@ export function CommercialProposalModule() {
                                   <label className="block text-[10px] font-semibold text-walco-graphite-600 uppercase">
                                     Valor Unit. (R$)
                                   </label>
-                                  <input
-                                    type="number"
-                                    min={0}
-                                    step="0.01"
+                                  <DecimalValueInput
                                     disabled={item.included}
                                     value={item.included ? 0 : item.unitPriceBrl}
-                                    onChange={(e) =>
+                                    placeholder={item.included ? 'Incluso' : 'Ex.: 1250,00'}
+                                    onChange={(num) =>
                                       handleUpdateScopeItem(item.id, {
-                                        unitPriceBrl: Number(e.target.value) || 0,
+                                        unitPriceBrl: num,
                                       })
                                     }
-                                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm disabled:bg-slate-100"
+                                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm placeholder:text-slate-400 disabled:bg-slate-100"
                                   />
                                 </div>
                               )}
@@ -2610,22 +2914,18 @@ export function CommercialProposalModule() {
                               <label className="block text-[10px] font-semibold text-walco-graphite-600 uppercase">
                                 Valor (R$)
                               </label>
-                              <input
-                                type="number"
-                                min={0}
-                                step="0.01"
+                              <DecimalValueInput
                                 value={inv.valueBrl}
-                                onChange={(e) =>
+                                placeholder="Ex.: 25364,42"
+                                onChange={(num) =>
                                   setDraft((p) => ({
                                     ...p,
                                     investmentItems: p.investmentItems.map((it) =>
-                                      it.id === inv.id
-                                        ? { ...it, valueBrl: Number(e.target.value) || 0 }
-                                        : it
+                                      it.id === inv.id ? { ...it, valueBrl: num } : it
                                     ),
                                   }))
                                 }
-                                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-semibold text-walco-navy-900"
+                                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-semibold text-walco-navy-900 placeholder:font-normal placeholder:text-slate-400"
                               />
                             </div>
                             <div className="flex justify-end sm:col-span-2">
@@ -2688,15 +2988,11 @@ export function CommercialProposalModule() {
                       <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
                         Desconto ({draft.discountType === 'percent' ? '%' : 'R$'})
                       </label>
-                      <input
-                        type="number"
-                        min={0}
-                        step="0.01"
+                      <DecimalValueInput
                         value={draft.discountValue}
-                        onChange={(e) =>
-                          setDraft((p) => ({ ...p, discountValue: Number(e.target.value) || 0 }))
-                        }
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        placeholder={draft.discountType === 'percent' ? 'Ex.: 5' : 'Ex.: 500,00'}
+                        onChange={(num) => setDraft((p) => ({ ...p, discountValue: num }))}
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm placeholder:text-slate-400"
                       />
                     </div>
                     <div className="rounded-xl border border-walco-green-500/35 bg-walco-green-500/10 p-3">
@@ -2767,7 +3063,7 @@ export function CommercialProposalModule() {
                     </div>
                     <div>
                       <label className="block text-[11px] font-semibold text-walco-navy-900 uppercase">
-                        Responsabilidades da Walco
+                        Responsabilidades da {activeIssuerSnapshot.brandName}
                       </label>
                       <textarea
                         rows={3}
@@ -2918,17 +3214,44 @@ export function CommercialProposalModule() {
                 </section>
               )}
 
-              {/* ================= ETAPA 5: ANEXO TÉCNICO SOLAR ================= */}
-              {editorStep === 5 && (
-                <section
-                  id="annex-tecnico-card"
-                  className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm sm:p-6"
-                >
-                  <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
-                    <div className="flex items-center gap-2 text-sm font-bold text-walco-navy-900">
-                      <Sun className="h-5 w-5 text-walco-green-600" />
-                      <span>Anexo Técnico Completo — Estimativa de Geração (última página)</span>
+              {/* ================= ETAPA 5: ANEXOS TÉCNICOS (GERAÇÃO & PAYBACK) ================= */}
+              {editorStep === 5 && draft.category !== 'solar_bess' && (
+                <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-sm">
+                  <div className="flex items-start gap-3">
+                    <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-walco-navy-900 text-walco-green-400">
+                      <Sun className="h-5 w-5" />
+                    </span>
+                    <div>
+                      <h3 className="text-sm font-bold text-walco-navy-900 sm:text-base">
+                        Anexos exclusivos de Energia Solar FV &amp; BESS
+                      </h3>
+                      <p className="mt-1 text-xs leading-relaxed text-walco-graphite-600">
+                        Os anexos finais de <strong>Estimativa de Geração Fotovoltaica</strong> e{' '}
+                        <strong>Estimativa de Payback (25 anos)</strong> são incluídos
+                        exclusivamente e de forma obrigatória em propostas da categoria{' '}
+                        <strong>Energia Solar FV &amp; BESS</strong>. Para a categoria atual (
+                        <strong>{PROPOSAL_CATEGORY_LABELS[draft.category]}</strong>), o PDF será
+                        gerado diretamente após a seção de Aceite.
+                      </p>
                     </div>
+                  </div>
+                </section>
+              )}
+
+              {editorStep === 5 && draft.category === 'solar_bess' && (
+                <div className="space-y-5">
+                  <section
+                    id="annex-tecnico-card"
+                    className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm sm:p-6"
+                  >
+                    <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+                      <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-walco-navy-900">
+                        <Sun className="h-5 w-5 text-walco-green-600" />
+                        <span>Anexo Técnico Completo — Estimativa de Geração</span>
+                        <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800 uppercase">
+                          Obrigatório em Energia Solar FV/BESS
+                        </span>
+                      </div>
 
                     <div className="inline-flex rounded-lg border border-slate-200 bg-walco-surface p-0.5 text-[11px] font-semibold">
                       <button
@@ -3130,36 +3453,236 @@ export function CommercialProposalModule() {
                     </div>
                   )}
 
-                  {draft.options.includeSolarAttachment && draft.solarAttachment ? (
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-walco-green-500/35 bg-walco-green-500/10 px-3.5 py-2.5 text-xs text-walco-navy-900">
-                      <span>
-                        <strong>Anexo Técnico ativo:</strong> {draft.solarAttachment.projectName} —{' '}
-                        {draft.solarAttachment.dcPowerKwp.toFixed(2)} kWp /{' '}
-                        {draft.solarAttachment.acPowerKw.toFixed(2)} kW • Estimativa{' '}
-                        {Math.round(draft.solarAttachment.monthlyKwh).toLocaleString('pt-BR')}{' '}
-                        kWh/mês
+                    {draft.solarAttachment ? (
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-walco-green-500/35 bg-walco-green-500/10 px-3.5 py-2.5 text-xs text-walco-navy-900">
+                        <span>
+                          <strong>Anexo de Geração ativo:</strong> {draft.solarAttachment.projectName} —{' '}
+                          {draft.solarAttachment.dcPowerKwp.toFixed(2)} kWp /{' '}
+                          {draft.solarAttachment.acPowerKw.toFixed(2)} kW • Estimativa{' '}
+                          {Math.round(draft.solarAttachment.monthlyKwh).toLocaleString('pt-BR')}{' '}
+                          kWh/mês
+                        </span>
+                        <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                          Incluído automaticamente no PDF
+                        </span>
+                      </div>
+                    ) : (
+                      <p className="mt-3 text-xs font-medium text-amber-700">
+                        Obrigatório: lance os dados de kWp/kW acima ou selecione uma simulação salva
+                        para liberar a geração do PDF desta proposta solar.
+                      </p>
+                    )}
+                  </section>
+
+                  {/* Card Payback 25 Anos (Lei 14.300) */}
+                  <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm sm:p-6">
+                    <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+                      <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-walco-navy-900">
+                        <TrendingUp className="h-5 w-5 text-walco-green-600" />
+                        <span>Anexo Técnico — Estimativa de Payback (25 Anos • Lei 14.300)</span>
+                      </div>
+                      <span className="rounded-full bg-walco-surface px-2.5 py-0.5 text-[10px] font-bold text-walco-navy-900 uppercase">
+                        Calculado sobre Valor Total ({formatCurrencyBrl(totals.totalBrl)})
                       </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDraft((p) => ({
-                            ...p,
-                            solarAttachment: null,
-                            options: { ...p.options, includeSolarAttachment: false },
-                          }))
-                        }
-                        className="font-semibold text-rose-700 hover:underline"
-                      >
-                        Remover anexo
-                      </button>
                     </div>
-                  ) : (
-                    <p className="mt-3 text-xs font-medium text-amber-700">
-                      Nenhum Anexo Técnico anexado ainda — lance os dados acima ou selecione uma
-                      simulação salva.
+
+                    <p className="mt-1 text-xs text-walco-graphite-600">
+                      Ajuste as premissas financeiras e regulatórias abaixo. A última página do PDF
+                      trará fluxo de caixa acumulado, payback simples/descontado, ROI, TIR, VPL e
+                      tabela de 25 anos.
                     </p>
-                  )}
-                </section>
+
+                    <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      <div>
+                        <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                          Reajuste Anual da Tarifa (%)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          max="30"
+                          value={resolvedPaybackConfig.tariffEscalationPercent}
+                          onChange={(e) =>
+                            updatePaybackConfig({
+                              tariffEscalationPercent: Number(e.target.value) || 0,
+                            })
+                          }
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                          Degradação Módulos (%/ano)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.05"
+                          min="0"
+                          max="5"
+                          value={resolvedPaybackConfig.panelDegradationPercent}
+                          onChange={(e) =>
+                            updatePaybackConfig({
+                              panelDegradationPercent: Number(e.target.value) || 0,
+                            })
+                          }
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                          Autoconsumo Simultâneo (%)
+                        </label>
+                        <input
+                          type="number"
+                          step="1"
+                          min="0"
+                          max="100"
+                          value={resolvedPaybackConfig.simultaneousConsumptionPercent}
+                          onChange={(e) =>
+                            updatePaybackConfig({
+                              simultaneousConsumptionPercent: Number(e.target.value) || 0,
+                            })
+                          }
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                          Parcela Fio B na Tarifa (%)
+                        </label>
+                        <input
+                          type="number"
+                          step="1"
+                          min="0"
+                          max="100"
+                          value={resolvedPaybackConfig.fioBSharePercent}
+                          onChange={(e) =>
+                            updatePaybackConfig({
+                              fioBSharePercent: Number(e.target.value) || 0,
+                            })
+                          }
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                          Manutenção O&amp;M (%/ano invest.)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          max="10"
+                          value={resolvedPaybackConfig.annualMaintenancePercent}
+                          onChange={(e) =>
+                            updatePaybackConfig({
+                              annualMaintenancePercent: Number(e.target.value) || 0,
+                            })
+                          }
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+                          Taxa de Desconto / TMA (% a.a.)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="0"
+                          max="40"
+                          value={resolvedPaybackConfig.discountRatePercent}
+                          onChange={(e) =>
+                            updatePaybackConfig({
+                              discountRatePercent: Number(e.target.value) || 0,
+                            })
+                          }
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    {totals.totalBrl <= 0 ? (
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+                        <span>
+                          Informe o investimento total na <strong>Etapa 3 (Investimento)</strong>{' '}
+                          para calcular o payback e liberar o PDF.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setEditorStep(3)}
+                          className="rounded-lg bg-amber-900 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-800"
+                        >
+                          Ir para Etapa 3
+                        </button>
+                      </div>
+                    ) : paybackPreview?.isValid ? (
+                      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                        <div className="rounded-xl bg-walco-navy-950 p-3 text-white">
+                          <div className="text-[10px] font-bold tracking-wider text-walco-green-400 uppercase">
+                            Payback Simples
+                          </div>
+                          <div className="mt-1 text-base font-extrabold">
+                            {paybackPreview.simplePaybackLabel}
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-slate-300">
+                            Descontado: {paybackPreview.discountedPaybackLabel}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-slate-200 bg-walco-surface p-3">
+                          <div className="text-[10px] font-bold tracking-wider text-walco-graphite-600 uppercase">
+                            Economia Est. 25 Anos
+                          </div>
+                          <div className="mt-1 text-base font-extrabold text-emerald-700">
+                            {formatCurrencyBrl(paybackPreview.totalNetSavings25yBrl)}
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-walco-graphite-600">
+                            Lucro Líquido: {formatCurrencyBrl(paybackPreview.netProfit25yBrl)}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-slate-200 bg-walco-surface p-3">
+                          <div className="text-[10px] font-bold tracking-wider text-walco-graphite-600 uppercase">
+                            ROI &amp; TIR Estimada
+                          </div>
+                          <div className="mt-1 text-base font-extrabold text-walco-navy-900">
+                            {paybackPreview.roi25yPercent.toFixed(0)}% ROI
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-walco-graphite-600">
+                            TIR:{' '}
+                            {paybackPreview.irrPercent !== null
+                              ? `${paybackPreview.irrPercent.toFixed(1).replace('.', ',')}% a.a.`
+                              : 'N/A'}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-slate-200 bg-walco-surface p-3">
+                          <div className="text-[10px] font-bold tracking-wider text-walco-graphite-600 uppercase">
+                            VPL Estimado (TMA {resolvedPaybackConfig.discountRatePercent}%)
+                          </div>
+                          <div className="mt-1 text-base font-extrabold text-walco-navy-900">
+                            {formatCurrencyBrl(paybackPreview.npvBrl)}
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-walco-graphite-600">
+                            Ano 1 líq.: {formatCurrencyBrl(paybackPreview.year1NetSavingsBrl)}
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="mt-3 text-xs text-walco-graphite-600">
+                        Gere ou selecione o Anexo Técnico de Geração acima para visualizar o
+                        cálculo completo de Payback.
+                      </p>
+                    )}
+                  </section>
+                </div>
               )}
 
               {/* Navegação inferior do Stepper */}
@@ -3220,6 +3743,11 @@ export function CommercialProposalModule() {
 
                 <div className="space-y-2 text-xs">
                   <div>
+                    <span className="text-slate-400">Emissora:</span>{' '}
+                    <strong className="text-white">{activeIssuerSnapshot.brandName}</strong>{' '}
+                    <span className="text-slate-400">({activeIssuerSnapshot.proposalPrefix})</span>
+                  </div>
+                  <div>
                     <span className="text-slate-400">Etapa:</span>{' '}
                     <strong className="text-walco-green-400">
                       {getStageLabel(draft.status, stages)}
@@ -3267,20 +3795,36 @@ export function CommercialProposalModule() {
                   <div>
                     •{' '}
                     {draft.options.includeCover
-                      ? 'Capa Executiva Walco ativa'
+                      ? `Capa Executiva ${activeIssuerSnapshot.brandName} ativa`
                       : 'Formato compacto direto (sem capa)'}
                   </div>
                   <div>• Seções 1 a 9 (Apresentação ao Aceite)</div>
                   {draft.options.includeMethodology && <div>• Metodologia de Execução (5 etapas)</div>}
-                  {draft.options.includeSolarAttachment && draft.solarAttachment ? (
-                    <div className="text-walco-green-400">
-                      • Anexo Técnico Solar completo na última página (
-                      {draft.solarAttachment.dcPowerKwp.toFixed(2)} kWp /{' '}
-                      {draft.solarAttachment.acPowerKw.toFixed(2)} kW)
-                    </div>
+                  {draft.category === 'solar_bess' ? (
+                    <>
+                      {draft.solarAttachment ? (
+                        <div className="text-walco-green-400">
+                          • Anexo Geração Solar ({draft.solarAttachment.dcPowerKwp.toFixed(2)} kWp /{' '}
+                          {draft.solarAttachment.acPowerKw.toFixed(2)} kW)
+                        </div>
+                      ) : (
+                        <div className="text-amber-300">
+                          • Anexo Técnico de Geração obrigatório pendente (Etapa 5)
+                        </div>
+                      )}
+                      {paybackPreview?.isValid ? (
+                        <div className="text-walco-green-400">
+                          • Anexo Payback 25 anos ({paybackPreview.simplePaybackLabel})
+                        </div>
+                      ) : (
+                        <div className="text-amber-300">
+                          • Anexo Payback obrigatório (preencha Investimento + Geração)
+                        </div>
+                      )}
+                    </>
                   ) : (
-                    <div className="text-amber-300">
-                      • Anexo Técnico Solar pendente (preencha na Etapa 5)
+                    <div className="text-slate-300">
+                      • Sem anexos solares (categoria não solar)
                     </div>
                   )}
                 </div>

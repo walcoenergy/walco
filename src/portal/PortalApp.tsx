@@ -6,6 +6,7 @@ import { PortalLayout } from './components/PortalLayout';
 import { PORTAL_MODULES } from './modules/registry';
 import { SolarCalculatorModule } from './modules/solar-calculator/SolarCalculatorModule';
 import { DashboardPage } from './pages/DashboardPage';
+import { IssuerCompaniesAdminPage } from './pages/IssuerCompaniesAdminPage';
 import { LoginPage } from './pages/LoginPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
@@ -114,6 +115,47 @@ function PortalRouter() {
         pageSubtitle="Gestão controlada de contas, papéis e acessos aos módulos."
       >
         <UsersAdminPage />
+      </PortalLayout>
+    );
+  }
+
+  if (hash.startsWith('#/empresas')) {
+    if (profile.role !== 'admin') {
+      return (
+        <PortalLayout
+          currentHash={hash}
+          pageTitle="Módulo Indisponível"
+          pageSubtitle="Verifique com o administrador da Walco as permissões da sua conta."
+        >
+          <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+            <ShieldAlert className="mx-auto h-10 w-10 text-amber-500" />
+            <h2 className="mt-3 text-lg font-bold text-walco-navy-900">
+              Você não possui acesso a este módulo
+            </h2>
+            <p className="mt-1 text-sm text-walco-graphite-600">
+              Retorne ao painel principal para visualizar os recursos liberados para seu perfil.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                window.location.hash = '#/painel';
+              }}
+              className="mt-5 rounded-lg bg-walco-navy-900 px-5 py-2.5 text-xs font-bold text-white hover:bg-walco-navy-800"
+            >
+              Ir para Visão Geral
+            </button>
+          </div>
+        </PortalLayout>
+      );
+    }
+
+    return (
+      <PortalLayout
+        currentHash={hash}
+        pageTitle="Empresas Emissoras"
+        pageSubtitle="Identidade visual e dados das empresas que emitem propostas e relatórios."
+      >
+        <IssuerCompaniesAdminPage />
       </PortalLayout>
     );
   }

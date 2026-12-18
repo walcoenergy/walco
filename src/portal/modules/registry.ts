@@ -50,4 +50,14 @@ export const PORTAL_MODULES: PortalModuleDefinition[] = [
     requiresExplicitGrant: true,
     routeHash: '#/usuarios',
   },
+  {
+    slug: 'empresas',
+    title: 'Empresas Emissoras',
+    shortTitle: 'Empresas',
+    description: 'Cadastro de empresas, logos e dados usados nas propostas e relatórios.',
+    icon: 'building',
+    allowedRoles: ['admin'],
+    requiresExplicitGrant: true,
+    routeHash: '#/empresas',
+  },
 ];

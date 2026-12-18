@@ -80,7 +80,7 @@ export interface PortalModuleDefinition {
   title: string;
   shortTitle: string;
   description: string;
-  icon: 'layout-dashboard' | 'users' | 'wrench' | 'file-text' | 'zap' | 'sun';
+  icon: 'layout-dashboard' | 'users' | 'building' | 'wrench' | 'file-text' | 'zap' | 'sun';
   allowedRoles: UserRole[];
   /** Se true, Operador/Cliente precisam de permissão explícita na matriz user_module_access. */
   requiresExplicitGrant?: boolean;

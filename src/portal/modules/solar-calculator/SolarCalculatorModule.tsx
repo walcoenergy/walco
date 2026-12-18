@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -7,6 +15,7 @@ import {
   Copy,
   FileDown,
   FileSpreadsheet,
+  FileUp,
   FolderOpen,
   Gauge,
   Loader2,
@@ -14,14 +23,36 @@ import {
   RotateCcw,
   Save,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Trash2,
   TrendingUp,
+  X,
   Zap,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
+  getDefaultIssuer,
+  listIssuerCompanies,
+  recordToSnapshot,
+  WALCO_DEFAULT_ISSUER,
+} from '../../shared/issuerCompaniesService';
+import { parseEnergyBillFile, type ParsedEnergyBill } from '../proposals/billParserService';
+import {
+  AVAILABILITY_KWH,
+  calculateAutoSolarBudget,
+  CONNECTION_PHASE_LABELS,
+  type ConnectionPhase,
+} from '../proposals/proposalAutoSizing';
+import {
+  loadSolarPricingConfig,
+  readLocalSolarPricingConfig,
+  type SolarPricingConfig,
+} from '../proposals/proposalPricingService';
+import type { IssuerCompanyRecord } from '../proposals/proposalTypes';
+import {
   CUSTOM_CITY_KEY,
+  findBestMatchingCityKey,
   SOLAR_CITIES,
   SOLAR_ORIENTATIONS,
   type SolarOrientation,
@@ -34,6 +65,11 @@ import {
   type OverloadStatus,
   type SolarEquipmentDetails,
 } from './solarMath';
+import {
+  calculateSolarPayback,
+  DEFAULT_PAYBACK_CONFIG,
+  type PaybackConfig,
+} from './solarPaybackMath';
 import { exportInteractiveSolarHtml, exportSolarProposalPdf } from './solarReportExporter';
 import { SolarSeasonalityChart } from './SolarSeasonalityChart';
 import {
@@ -62,6 +98,11 @@ interface DraftState {
   inverterQuantityRaw: string;
   projectName: string;
   clientName: string;
+  billConsumptionRaw: string;
+  billPhase: ConnectionPhase;
+  subtractAvailability: boolean;
+  investmentBrlRaw: string;
+  paybackConfig: PaybackConfig;
 }
 
 const DRAFT_STORAGE_KEY = 'walco_solar_calc_draft_v2';
@@ -81,6 +122,11 @@ const DEFAULT_DRAFT: DraftState = {
   inverterQuantityRaw: '1',
   projectName: '',
   clientName: '',
+  billConsumptionRaw: '',
+  billPhase: 'bifasico',
+  subtractAvailability: true,
+  investmentBrlRaw: '',
+  paybackConfig: DEFAULT_PAYBACK_CONFIG,
 };
 
 const OVERLOAD_BADGE_STYLES: Record<OverloadStatus, string> = {
@@ -99,6 +145,10 @@ function readInitialDraft(): DraftState {
     return {
       ...DEFAULT_DRAFT,
       ...parsed,
+      paybackConfig: {
+        ...DEFAULT_PAYBACK_CONFIG,
+        ...(parsed.paybackConfig ?? {}),
+      },
       prPercent:
         typeof parsed.prPercent === 'number' && parsed.prPercent >= 70 && parsed.prPercent <= 85
           ? parsed.prPercent
@@ -170,10 +220,32 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
     null
   );
 
+  // Bill AI Import & Payback states
+  const billFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [billConsumptionRaw, setBillConsumptionRaw] = useState(initialDraft.billConsumptionRaw);
+  const [billPhase, setBillPhase] = useState<ConnectionPhase>(initialDraft.billPhase);
+  const [subtractAvailability, setSubtractAvailability] = useState(
+    initialDraft.subtractAvailability
+  );
+  const [parsingBill, setParsingBill] = useState(false);
+  const [parsedBill, setParsedBill] = useState<ParsedEnergyBill | null>(null);
+  const [billFeedback, setBillFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+  const [pricingConfig, setPricingConfig] = useState<SolarPricingConfig>(() =>
+    readLocalSolarPricingConfig()
+  );
+
+  const [investmentBrlRaw, setInvestmentBrlRaw] = useState(initialDraft.investmentBrlRaw);
+  const [paybackConfig, setPaybackConfig] = useState<PaybackConfig>(initialDraft.paybackConfig);
+  const [paybackParamsOpen, setPaybackParamsOpen] = useState(false);
+
   // Saved simulations list
   const [simulations, setSimulations] = useState<SolarSimulationRecord[]>([]);
   const [loadingList, setLoadingList] = useState(true);
   const [historyLoadError, setHistoryLoadError] = useState<string | null>(null);
+  const [issuers, setIssuers] = useState<IssuerCompanyRecord[]>([]);
+  const [selectedIssuerId, setSelectedIssuerId] = useState<string>('');
 
   // Persist draft automatically in sessionStorage so switching tabs or portal routes never loses inputs
   useEffect(() => {
@@ -193,6 +265,11 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
         inverterQuantityRaw,
         projectName,
         clientName,
+        billConsumptionRaw,
+        billPhase,
+        subtractAvailability,
+        investmentBrlRaw,
+        paybackConfig,
       };
       window.sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
     } catch {
@@ -213,6 +290,11 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
     inverterQuantityRaw,
     projectName,
     clientName,
+    billConsumptionRaw,
+    billPhase,
+    subtractAvailability,
+    investmentBrlRaw,
+    paybackConfig,
   ]);
 
   const selectedCity = useMemo(
@@ -255,6 +337,19 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
 
   const result = useMemo(() => calculateSolarEstimate(calculationInput), [calculationInput]);
 
+  const billConsumptionKwh = parseDecimalInput(billConsumptionRaw);
+  const investmentBrl = parseDecimalInput(investmentBrlRaw);
+
+  const paybackResult = useMemo(() => {
+    if (!result.isValid || investmentBrl <= 0) return null;
+    return calculateSolarPayback({
+      investmentBrl,
+      year1AnnualKwh: result.annualKwh,
+      tariffBrl: calculationInput.tariffBrl,
+      config: paybackConfig,
+    });
+  }, [result.isValid, result.annualKwh, investmentBrl, calculationInput.tariffBrl, paybackConfig]);
+
   const loadHistory = useCallback(async () => {
     setLoadingList(true);
     setHistoryLoadError(null);
@@ -271,7 +366,21 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
 
   useEffect(() => {
     void loadHistory();
+    void listIssuerCompanies().then(({ data }) => {
+      setIssuers(data);
+      const def = getDefaultIssuer(data);
+      setSelectedIssuerId((prev) => prev || def?.id || data[0]?.id || '');
+    });
+    void loadSolarPricingConfig().then(({ config }) => {
+      setPricingConfig(config);
+    });
   }, [loadHistory]);
+
+  const selectedIssuerSnapshot = useMemo(() => {
+    const found =
+      issuers.find((c) => c.id === selectedIssuerId) ?? getDefaultIssuer(issuers);
+    return found ? recordToSnapshot(found) : WALCO_DEFAULT_ISSUER;
+  }, [issuers, selectedIssuerId]);
 
   const handleCityChange = (nextKey: string) => {
     setCityKey(nextKey);
@@ -305,6 +414,139 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
     }
   };
 
+  const applyAutoSizingFromConsumption = (
+    consumptionVal: number,
+    phaseVal: ConnectionPhase,
+    subtractAvail: boolean,
+    targetCityKey: string,
+    targetTariff: number,
+    customHspOverride?: number
+  ) => {
+    if (!Number.isFinite(consumptionVal) || consumptionVal <= 0) return null;
+    const budget = calculateAutoSolarBudget({
+      monthlyConsumptionKwh: consumptionVal,
+      connectionPhase: phaseVal,
+      subtractAvailabilityCost: subtractAvail,
+      cityKey: targetCityKey,
+      customHsp: customHspOverride,
+      orientation,
+      tiltDegrees: parseDecimalInput(tiltDegreesRaw) || 15,
+      prPercent,
+      tariffBrl: targetTariff > 0 ? targetTariff : 1.1,
+      pricing: pricingConfig,
+    });
+    if (!budget.isValid) return null;
+
+    setModulePowerWpRaw(String(budget.moduleWp));
+    setModuleQuantityRaw(String(budget.moduleQuantity));
+    setInverterUnitKwRaw(String(budget.inverterUnitKw));
+    setInverterQuantityRaw(String(budget.inverterQuantity));
+    setDcPowerRaw(formatComputedInput(budget.dcPowerKwp, 2));
+    setAcPowerRaw(formatComputedInput(budget.acPowerKw, 2));
+    setEquipmentOpen(true);
+    return budget;
+  };
+
+  const handleBillFileSelected = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setParsingBill(true);
+    setBillFeedback(null);
+    const { data, error } = await parseEnergyBillFile(file);
+    setParsingBill(false);
+
+    if (error || !data) {
+      setBillFeedback({
+        type: 'err',
+        text: error ?? 'Não foi possível ler a fatura enviada.',
+      });
+      return;
+    }
+
+    setParsedBill(data);
+    const matchedCity = findBestMatchingCityKey(data.city, data.state);
+    let nextCityKey = cityKey;
+    let nextCustomHsp: number | undefined;
+    if (matchedCity) {
+      nextCityKey = matchedCity;
+      setCityKey(matchedCity);
+      const cityObj = SOLAR_CITIES.find((c) => c.key === matchedCity);
+      if (cityObj) setCustomHspRaw(cityObj.hsp.toFixed(2));
+    }
+
+    const tariff = data.effectiveTariffBrl > 0 ? data.effectiveTariffBrl : parseDecimalInput(tariffRaw) || 1.1;
+    if (data.effectiveTariffBrl > 0) {
+      setTariffRaw(data.effectiveTariffBrl.toFixed(2));
+    }
+
+    const nextPhase = data.connectionType || 'bifasico';
+    setBillPhase(nextPhase);
+
+    const avgKwh =
+      data.averageMonthlyKwh > 0
+        ? data.averageMonthlyKwh
+        : data.currentMonthKwh > 0
+          ? data.currentMonthKwh
+          : 0;
+    if (avgKwh > 0) {
+      setBillConsumptionRaw(String(Math.round(avgKwh)));
+    }
+
+    if (data.clientName.trim()) {
+      setClientName(data.clientName.trim());
+      if (!projectName.trim()) {
+        setProjectName(`Estudo Solar — ${data.clientName.trim()}`);
+      }
+    }
+
+    const sized =
+      avgKwh > 0
+        ? applyAutoSizingFromConsumption(
+            avgKwh,
+            nextPhase,
+            subtractAvailability,
+            nextCityKey,
+            tariff,
+            nextCustomHsp
+          )
+        : null;
+
+    setBillFeedback({
+      type: 'ok',
+      text: sized
+        ? `Conta lida com sucesso (${Math.round(avgKwh)} kWh/mês • ${data.utilityCompany || 'Distribuidora'}). Sistema sugerido: ${sized.moduleQuantity}×${sized.moduleWp} Wp (${sized.dcPowerKwp.toFixed(2)} kWp) + Inversor ${sized.acPowerKw} kW — todos os campos continuam editáveis.`
+        : `Dados da conta extraídos (${data.clientName || 'Cliente'}). Preencha o consumo médio caso necessário.`,
+    });
+  };
+
+  const handleManualSizeFromBill = () => {
+    const val = parseDecimalInput(billConsumptionRaw);
+    if (val <= 0) {
+      setBillFeedback({
+        type: 'err',
+        text: 'Informe o consumo médio da conta (kWh/mês) maior que zero para dimensionar.',
+      });
+      return;
+    }
+    const tariff = parseDecimalInput(tariffRaw) || 1.1;
+    const sized = applyAutoSizingFromConsumption(
+      val,
+      billPhase,
+      subtractAvailability,
+      cityKey,
+      tariff,
+      isCustomHsp ? effectiveHsp : undefined
+    );
+    if (sized) {
+      setBillFeedback({
+        type: 'ok',
+        text: `Dimensionamento calculado para ${Math.round(val)} kWh/mês: ${sized.moduleQuantity}×${sized.moduleWp} Wp (${sized.dcPowerKwp.toFixed(2)} kWp) e Inversor ${sized.acPowerKw} kW.`,
+      });
+    }
+  };
+
   const handleResetAll = () => {
     setDcPowerRaw(DEFAULT_DRAFT.dcPowerRaw);
     setAcPowerRaw(DEFAULT_DRAFT.acPowerRaw);
@@ -320,6 +562,13 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
     setInverterQuantityRaw(DEFAULT_DRAFT.inverterQuantityRaw);
     setProjectName(DEFAULT_DRAFT.projectName);
     setClientName(DEFAULT_DRAFT.clientName);
+    setBillConsumptionRaw(DEFAULT_DRAFT.billConsumptionRaw);
+    setBillPhase(DEFAULT_DRAFT.billPhase);
+    setSubtractAvailability(DEFAULT_DRAFT.subtractAvailability);
+    setInvestmentBrlRaw(DEFAULT_DRAFT.investmentBrlRaw);
+    setPaybackConfig(DEFAULT_DRAFT.paybackConfig);
+    setParsedBill(null);
+    setBillFeedback(null);
     setSaveFeedback(null);
     try {
       window.sessionStorage.removeItem(DRAFT_STORAGE_KEY);
@@ -337,6 +586,15 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
       input: calculationInput,
       result,
       equipment: equipmentDetails,
+      brand: selectedIssuerSnapshot,
+      payback: paybackResult?.isValid
+        ? {
+            investmentBrl: paybackResult.investmentBrl,
+            simplePaybackLabel: paybackResult.simplePaybackLabel,
+            totalNetSavings25yBrl: paybackResult.totalNetSavings25yBrl,
+            roi25yPercent: paybackResult.roi25yPercent,
+          }
+        : undefined,
     });
 
     try {
@@ -366,6 +624,10 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
         input: calculationInput,
         result,
         equipment: equipmentDetails,
+        issuer: selectedIssuerSnapshot,
+        investmentBrl: investmentBrl > 0 ? investmentBrl : undefined,
+        paybackConfig,
+        billConsumptionKwh: billConsumptionKwh > 0 ? billConsumptionKwh : undefined,
       });
     } finally {
       setExportingPdf(false);
@@ -381,6 +643,10 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
       input: calculationInput,
       result,
       equipment: equipmentDetails,
+      issuer: selectedIssuerSnapshot,
+      investmentBrl: investmentBrl > 0 ? investmentBrl : undefined,
+      paybackConfig,
+      billConsumptionKwh: billConsumptionKwh > 0 ? billConsumptionKwh : undefined,
     });
   };
 
@@ -494,8 +760,26 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
             </p>
           </div>
 
-          {/* Actions: Copy WhatsApp, Export PDF, Interactive HTML */}
+          {/* Actions: Issuer Selector + Copy WhatsApp, Export PDF, Interactive HTML */}
           <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {issuers.length > 1 && (
+              <label className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-walco-surface px-2.5 py-1.5 text-xs font-semibold text-walco-navy-900">
+                <span className="text-[11px] font-bold text-walco-graphite-600 uppercase">
+                  Empresa:
+                </span>
+                <select
+                  value={selectedIssuerId}
+                  onChange={(e) => setSelectedIssuerId(e.target.value)}
+                  className="bg-transparent text-xs font-bold text-walco-navy-900 focus:outline-none"
+                >
+                  {issuers.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.brand_name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <button
               type="button"
               disabled={!result.isValid}
@@ -530,7 +814,7 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
               ) : (
                 <FileDown className="h-4 w-4 text-walco-green-400" />
               )}
-              <span>Exportar PDF</span>
+              <span>Exportar Anexo Técnico (PDF)</span>
             </button>
 
             <button
@@ -561,6 +845,160 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
               estimada de <strong>5,0% por clipping</strong>). Avalie ampliar a potência nominal do
               inversor ou validar a curva de corrente/tensão máxima CC do fabricante.
             </div>
+          </div>
+        )}
+      </section>
+
+      {/* AI Energy Bill Upload & Auto-Sizing Bar */}
+      <section className="rounded-2xl border border-walco-navy-900/15 bg-white p-4 shadow-sm sm:p-5">
+        <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+          <div className="flex items-start gap-3">
+            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-walco-navy-900 text-walco-green-400">
+              <Sparkles className="h-5 w-5" />
+            </span>
+            <div>
+              <h3 className="text-sm font-bold text-walco-navy-900">
+                Importar Conta de Energia (IA) &amp; Dimensionar pelo Consumo
+              </h3>
+              <p className="text-xs text-walco-graphite-600">
+                Anexe a fatura (PDF ou foto) para extrair cidade/HSP, tarifa e consumo médio — ou
+                digite o consumo para preencher automaticamente kWp e inversor.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={billFileInputRef}
+              type="file"
+              accept="application/pdf,image/jpeg,image/png,image/webp"
+              onChange={(e) => void handleBillFileSelected(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={parsingBill}
+              onClick={() => billFileInputRef.current?.click()}
+              className="inline-flex items-center gap-2 rounded-xl border border-walco-navy-600/35 bg-walco-navy-900 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-walco-navy-800 disabled:opacity-60"
+            >
+              {parsingBill ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-walco-green-400" />
+                  <span>Lendo fatura...</span>
+                </>
+              ) : (
+                <>
+                  <FileUp className="h-3.5 w-3.5 text-walco-green-400" />
+                  <span>Anexar Conta (PDF / Foto)</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-3.5 grid grid-cols-1 gap-3 border-t border-slate-100 pt-3.5 sm:grid-cols-2 lg:grid-cols-12 lg:items-end">
+          <div className="lg:col-span-3">
+            <label
+              htmlFor="solar-bill-kwh"
+              className="block text-[10px] font-bold tracking-wider text-walco-navy-900 uppercase"
+            >
+              Consumo Médio da Conta (kWh/mês)
+            </label>
+            <input
+              id="solar-bill-kwh"
+              type="number"
+              step="1"
+              min="0"
+              placeholder="Ex.: 850"
+              value={billConsumptionRaw}
+              onChange={(e) => setBillConsumptionRaw(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-walco-navy-900 focus:border-walco-navy-600 focus:outline-none"
+            />
+          </div>
+
+          <div className="lg:col-span-3">
+            <label
+              htmlFor="solar-bill-phase"
+              className="block text-[10px] font-bold tracking-wider text-walco-navy-900 uppercase"
+            >
+              Tipo de Ligação
+            </label>
+            <select
+              id="solar-bill-phase"
+              value={billPhase}
+              onChange={(e) => setBillPhase(e.target.value as ConnectionPhase)}
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-walco-graphite-900 focus:border-walco-navy-600 focus:outline-none"
+            >
+              {Object.entries(CONNECTION_PHASE_LABELS).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="lg:col-span-3">
+            <label className="inline-flex cursor-pointer items-center gap-2 py-1.5 text-xs font-medium text-walco-navy-900">
+              <input
+                type="checkbox"
+                checked={subtractAvailability}
+                onChange={(e) => setSubtractAvailability(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-walco-navy-900"
+              />
+              <span>Descontar taxa disp. ({AVAILABILITY_KWH[billPhase]} kWh)</span>
+            </label>
+          </div>
+
+          <div className="lg:col-span-3">
+            <button
+              type="button"
+              onClick={handleManualSizeFromBill}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-walco-green-500 px-3.5 py-2 text-xs font-bold text-walco-navy-950 transition-colors hover:bg-walco-green-400"
+            >
+              <Zap className="h-3.5 w-3.5" />
+              <span>Dimensionar kWp / Inversor</span>
+            </button>
+          </div>
+        </div>
+
+        {parsedBill && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-walco-surface px-3 py-2 text-[11px] text-walco-graphite-600">
+            {parsedBill.utilityCompany && (
+              <span>
+                <strong>Concessionária:</strong> {parsedBill.utilityCompany}
+              </span>
+            )}
+            {parsedBill.city && (
+              <span>
+                <strong>Cidade:</strong> {parsedBill.city}
+                {parsedBill.state ? `-${parsedBill.state}` : ''}
+              </span>
+            )}
+            {parsedBill.consumerUnitCode && (
+              <span>
+                <strong>UC:</strong> {parsedBill.consumerUnitCode}
+              </span>
+            )}
+            {parsedBill.confidenceNotes && <span>• {parsedBill.confidenceNotes}</span>}
+          </div>
+        )}
+
+        {billFeedback && (
+          <div
+            className={`mt-2.5 flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${
+              billFeedback.type === 'ok'
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                : 'border-rose-300 bg-rose-50 text-rose-900'
+            }`}
+          >
+            <span>{billFeedback.text}</span>
+            <button
+              type="button"
+              onClick={() => setBillFeedback(null)}
+              className="text-slate-400 hover:text-walco-navy-900"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
       </section>
@@ -927,12 +1365,230 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
                   </div>
                 </div>
               </div>
+
+              {/* Optional 25-Year Payback Card */}
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-walco-surface/60 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold tracking-wider text-walco-navy-900 uppercase">
+                    Payback em 25 Anos (Opcional)
+                  </span>
+                  <span className="rounded bg-white px-2 py-0.5 text-[10px] font-semibold text-walco-graphite-600">
+                    Página 2 do PDF
+                  </span>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="solar-investment-brl"
+                    className="block text-xs font-semibold text-walco-navy-900"
+                  >
+                    Valor do Investimento Estimado (R$)
+                  </label>
+                  <div className="relative mt-1.5">
+                    <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-xs font-bold text-slate-400">
+                      R$
+                    </span>
+                    <input
+                      id="solar-investment-brl"
+                      type="number"
+                      step="100"
+                      min="0"
+                      placeholder="Ex.: 28500 (inclui Payback no PDF)"
+                      value={investmentBrlRaw}
+                      onChange={(e) => setInvestmentBrlRaw(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white py-2 pr-3 pl-9 text-sm font-semibold text-walco-navy-900 placeholder:text-xs placeholder:font-normal placeholder:text-slate-400 focus:border-walco-navy-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setPaybackParamsOpen((v) => !v)}
+                  className="flex w-full items-center justify-between text-left text-[11px] font-bold text-walco-navy-900 hover:text-walco-navy-600"
+                >
+                  <span>Premissas do Payback (Lei 14.300)</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${
+                      paybackParamsOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {paybackParamsOpen && (
+                  <div className="grid grid-cols-2 gap-2.5 border-t border-slate-200 pt-2.5">
+                    <div>
+                      <label className="block text-[10px] font-semibold text-walco-navy-900">
+                        Reajuste Tarifa (%/ano)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        max="30"
+                        value={paybackConfig.tariffEscalationPercent}
+                        onChange={(e) =>
+                          setPaybackConfig((p) => ({
+                            ...p,
+                            tariffEscalationPercent: Number(e.target.value) || 0,
+                          }))
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-walco-navy-900">
+                        Degradação (%/ano)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.05"
+                        min="0"
+                        max="5"
+                        value={paybackConfig.panelDegradationPercent}
+                        onChange={(e) =>
+                          setPaybackConfig((p) => ({
+                            ...p,
+                            panelDegradationPercent: Number(e.target.value) || 0,
+                          }))
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-walco-navy-900">
+                        Autoconsumo (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="1"
+                        min="0"
+                        max="100"
+                        value={paybackConfig.simultaneousConsumptionPercent}
+                        onChange={(e) =>
+                          setPaybackConfig((p) => ({
+                            ...p,
+                            simultaneousConsumptionPercent: Number(e.target.value) || 0,
+                          }))
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-walco-navy-900">
+                        Parcela Fio B (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="1"
+                        min="0"
+                        max="100"
+                        value={paybackConfig.fioBSharePercent}
+                        onChange={(e) =>
+                          setPaybackConfig((p) => ({
+                            ...p,
+                            fioBSharePercent: Number(e.target.value) || 0,
+                          }))
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-walco-navy-900">
+                        Manutenção O&amp;M (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        max="10"
+                        value={paybackConfig.annualMaintenancePercent}
+                        onChange={(e) =>
+                          setPaybackConfig((p) => ({
+                            ...p,
+                            annualMaintenancePercent: Number(e.target.value) || 0,
+                          }))
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-walco-navy-900">
+                        TMA (% a.a.)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        max="40"
+                        value={paybackConfig.discountRatePercent}
+                        onChange={(e) =>
+                          setPaybackConfig((p) => ({
+                            ...p,
+                            discountRatePercent: Number(e.target.value) || 0,
+                          }))
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </section>
 
         {/* Results Dashboard */}
         <div className="space-y-6 xl:col-span-8">
+          {/* Consumo da Conta vs Estimativa de Geração */}
+          {billConsumptionKwh > 0 && (
+            <section className="rounded-2xl border border-walco-green-500/35 bg-white p-4 shadow-sm sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-bold tracking-wider text-walco-navy-900 uppercase">
+                    Consumo da Conta × Estimativa de Geração
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-walco-graphite-600">
+                    <span>
+                      Consumo da conta:{' '}
+                      <strong className="text-walco-navy-900">
+                        {formatNumber(billConsumptionKwh, 0)} kWh/mês
+                      </strong>
+                    </span>
+                    <span>
+                      Taxa disp. ({billPhase}):{' '}
+                      <strong className="text-walco-navy-900">
+                        {subtractAvailability ? `${AVAILABILITY_KWH[billPhase]} kWh` : 'Não desc.'}
+                      </strong>
+                    </span>
+                    <span>
+                      Estimativa gerada:{' '}
+                      <strong className="text-emerald-700">
+                        {result.isValid ? `${formatNumber(result.monthlyKwh, 0)} kWh/mês` : '—'}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+
+                {result.isValid && (
+                  <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-extrabold text-emerald-900">
+                    {Math.round((result.monthlyKwh / billConsumptionKwh) * 100)}% de compensação
+                  </span>
+                )}
+              </div>
+
+              {result.isValid && (
+                <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-walco-navy-600 to-walco-green-500 transition-all"
+                    style={{
+                      width: `${Math.min(100, Math.round((result.monthlyKwh / billConsumptionKwh) * 100))}%`,
+                    }}
+                  />
+                </div>
+              )}
+            </section>
+          )}
+
           {/* 4 Highlight Cards */}
           <section
             aria-label="Indicadores de geração e dimensionamento"
@@ -1077,13 +1733,86 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
                   Preencha a potência dos módulos e do inversor para visualizar a estimativa
                 </p>
                 <p className="mt-1 max-w-md text-xs text-walco-graphite-600">
-                  Você pode digitar os totais diretamente em kWp e kW ou expandir{' '}
-                  <strong>Parâmetros Avançados</strong> para calcular pela quantidade de módulos e
-                  inversores.
+                  Você pode digitar os totais diretamente em kWp e kW, importar a conta de energia
+                  acima ou expandir <strong>Parâmetros Avançados</strong> para calcular pela
+                  quantidade de módulos e inversores.
                 </p>
               </div>
             )}
           </section>
+
+          {/* Optional Payback 25y Live Summary */}
+          {paybackResult?.isValid && (
+            <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-walco-navy-900">
+                    Estimativa de Payback e Retorno em 25 Anos (Lei 14.300)
+                  </h3>
+                  <p className="text-xs text-walco-graphite-600">
+                    Página 2 (Estimativa de Payback) será incluída automaticamente ao clicar em{' '}
+                    <strong>Exportar Anexo Técnico (PDF)</strong>.
+                  </p>
+                </div>
+                <span className="rounded-full bg-walco-surface px-3 py-1 text-xs font-bold text-walco-navy-900">
+                  Invest.: {formatCurrency(paybackResult.investmentBrl)}
+                </span>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-xl bg-walco-navy-950 p-3.5 text-white">
+                  <div className="text-[10px] font-bold tracking-wider text-walco-green-400 uppercase">
+                    Payback Simples
+                  </div>
+                  <div className="mt-1 text-lg font-extrabold">
+                    {paybackResult.simplePaybackLabel}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-300">
+                    Descontado: {paybackResult.discountedPaybackLabel}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-walco-surface p-3.5">
+                  <div className="text-[10px] font-bold tracking-wider text-walco-graphite-600 uppercase">
+                    Economia Est. 25 Anos
+                  </div>
+                  <div className="mt-1 text-lg font-extrabold text-emerald-700">
+                    {formatCurrency(paybackResult.totalNetSavings25yBrl)}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-walco-graphite-600">
+                    Lucro líq.: {formatCurrency(paybackResult.netProfit25yBrl)}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-walco-surface p-3.5">
+                  <div className="text-[10px] font-bold tracking-wider text-walco-graphite-600 uppercase">
+                    ROI &amp; TIR Estimada
+                  </div>
+                  <div className="mt-1 text-lg font-extrabold text-walco-navy-900">
+                    {paybackResult.roi25yPercent.toFixed(0)}% ROI
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-walco-graphite-600">
+                    TIR:{' '}
+                    {paybackResult.irrPercent !== null
+                      ? `${formatNumber(paybackResult.irrPercent, 1)}% a.a.`
+                      : 'N/A'}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-walco-surface p-3.5">
+                  <div className="text-[10px] font-bold tracking-wider text-walco-graphite-600 uppercase">
+                    VPL Estimado (TMA {paybackConfig.discountRatePercent}%)
+                  </div>
+                  <div className="mt-1 text-lg font-extrabold text-walco-navy-900">
+                    {formatCurrency(paybackResult.npvBrl)}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-walco-graphite-600">
+                    Ano 1 líq.: {formatCurrency(paybackResult.year1NetSavingsBrl)}
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
         </div>
       </div>
 

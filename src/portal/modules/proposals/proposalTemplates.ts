@@ -1,5 +1,7 @@
 import { COMPANY_CONFIG } from '../../../config/company';
+import { rebrandDraftTexts } from './issuerBranding';
 import type {
+  IssuerCompanySnapshot,
   KanbanStageColor,
   KanbanStageRecord,
   ProposalCategory,
@@ -10,6 +12,25 @@ import type {
   ProposalTemplateKey,
   ProposalTotals,
 } from './proposalTypes';
+
+const WALCO_BASE_BRAND: IssuerCompanySnapshot = {
+  id: null,
+  brandName: COMPANY_CONFIG.brandName,
+  legalName: COMPANY_CONFIG.commercialIdentity,
+  slogan: COMPANY_CONFIG.slogan,
+  cnpj: COMPANY_CONFIG.contact.registration || '',
+  address: '',
+  location: COMPANY_CONFIG.contact.location,
+  phoneDisplay: COMPANY_CONFIG.contact.phoneDisplay,
+  whatsappDigits: COMPANY_CONFIG.contact.whatsappDigits,
+  email: COMPANY_CONFIG.contact.email,
+  websiteUrl: COMPANY_CONFIG.websiteUrl,
+  logoLightUrl: '/brand/walco-logo-light.png',
+  logoDarkUrl: '/brand/walco-logo-dark.png',
+  primaryColor: '#051C3D',
+  accentColor: '#6EC414',
+  proposalPrefix: 'WLC',
+};
 
 export const PROPOSAL_CATEGORY_LABELS: Record<ProposalCategory, string> = {
   servicos_eletricos: 'Serviços & Instalações Elétricas',
@@ -348,6 +369,8 @@ export function todayIso(): string {
   return `${y}-${m}-${d}`;
 }
 
+export const DEFAULT_PROPOSAL_VALIDITY_DAYS = 7;
+
 export function addDaysIso(baseIso: string, days: number): string {
   const parsed = new Date(`${baseIso}T12:00:00`);
   if (Number.isNaN(parsed.getTime())) return todayIso();
@@ -365,22 +388,24 @@ export function formatIsoDateBr(iso: string | null | undefined): string {
   return `${match[3]}/${match[2]}/${match[1]}`;
 }
 
-export function generateProposalNumber(seqHint = 1): string {
+export function generateProposalNumber(seqHint = 1, prefix = 'WLC'): string {
   const now = new Date();
   const year = now.getFullYear();
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const dd = String(now.getDate()).padStart(2, '0');
   const suffix = String(Math.max(1, seqHint)).padStart(3, '0');
-  return `WLC-${year}-${mm}${dd}-${suffix}`;
+  const cleanPrefix = (prefix || 'WLC').trim().toUpperCase().replace(/[^A-Z]/g, '') || 'WLC';
+  return `${cleanPrefix}-${year}-${mm}${dd}-${suffix}`;
 }
 
-export function createProposalFromTemplate(
+function buildBaseProposalFromTemplate(
   templateKey: ProposalTemplateKey,
   issuerName = '',
-  seqHint = 1
+  seqHint = 1,
+  prefix = 'WLC'
 ): ProposalDraft {
   const issueDate = todayIso();
-  const validUntil = addDaysIso(issueDate, 15);
+  const validUntil = addDaysIso(issueDate, DEFAULT_PROPOSAL_VALIDITY_DAYS);
   const baseIssuer = {
     name: issuerName.trim(),
     roleTitle: 'Responsável Técnico / Comercial',
@@ -391,7 +416,7 @@ export function createProposalFromTemplate(
 
   if (templateKey === 'solar_bess') {
     return {
-      proposalNumber: generateProposalNumber(seqHint),
+      proposalNumber: generateProposalNumber(seqHint, prefix),
       title: 'Sistema Fotovoltaico Conectado à Rede (On-Grid) e Solução Energética',
       subtitle: 'Consultoria técnica, fornecimento de equipamentos, instalação e homologação',
       category: 'solar_bess',
@@ -536,7 +561,7 @@ export function createProposalFromTemplate(
 
   if (templateKey === 'projetos_laudos') {
     return {
-      proposalNumber: generateProposalNumber(seqHint),
+      proposalNumber: generateProposalNumber(seqHint, prefix),
       title: 'Elaboração de Projeto Elétrico, Laudo Técnico e Documentação de Engenharia',
       subtitle: 'Levantamento em campo, memoriais, diagramas técnicos e ART',
       category: 'projetos_laudos',
@@ -641,7 +666,7 @@ export function createProposalFromTemplate(
 
   if (templateKey === 'servicos_eletricos') {
     return {
-      proposalNumber: generateProposalNumber(seqHint),
+      proposalNumber: generateProposalNumber(seqHint, prefix),
       title: 'Execução de Serviços Elétricos, Montagem de Quadros e Adequações Normativas',
       subtitle: 'Fornecimento de materiais elétricos, infraestrutura de proteção e comissionamento',
       category: 'servicos_eletricos',
@@ -759,7 +784,7 @@ export function createProposalFromTemplate(
 
   if (templateKey === 'infraestrutura') {
     return {
-      proposalNumber: generateProposalNumber(seqHint),
+      proposalNumber: generateProposalNumber(seqHint, prefix),
       title: 'Infraestrutura Elétrica Industrial, Leitos de Cabos e Subestação de Média Tensão',
       subtitle: 'Engenharia, montagem eletromecânica, proteção em média tensão e comissionamento',
       category: 'infraestrutura',
@@ -876,7 +901,7 @@ export function createProposalFromTemplate(
 
   // Padrão 'adequacao_rsd' (Estrutura prática de adequação Rapid Shutdown com identidade Walco)
   return {
-    proposalNumber: generateProposalNumber(seqHint),
+    proposalNumber: generateProposalNumber(seqHint, prefix),
     title: 'Instalação de Sistema de Desligamento Rápido (RSD) e Adequação Elétrica',
     subtitle: 'Fornecimento de equipamentos, infraestrutura de interligação e execução técnica',
     category: 'adequacao_rsd',
@@ -980,6 +1005,35 @@ export function createProposalFromTemplate(
       showAmountInWords: true,
     },
     solarAttachment: null,
+  };
+}
+
+export function createProposalFromTemplate(
+  templateKey: ProposalTemplateKey,
+  issuerName = '',
+  seqHint = 1,
+  issuer?: IssuerCompanySnapshot | null
+): ProposalDraft {
+  const prefix = issuer?.proposalPrefix || 'WLC';
+  const draft = buildBaseProposalFromTemplate(templateKey, issuerName, seqHint, prefix);
+  if (!issuer) {
+    return {
+      ...draft,
+      issuerCompanyId: null,
+      issuerSnapshot: null,
+    };
+  }
+
+  const rebranded = rebrandDraftTexts(draft, WALCO_BASE_BRAND, issuer);
+  return {
+    ...rebranded,
+    issuerCompanyId: issuer.id ?? null,
+    issuerSnapshot: issuer,
+    issuer: {
+      ...rebranded.issuer,
+      companyRegistration: rebranded.issuer.companyRegistration || issuer.cnpj || '',
+      companyAddress: rebranded.issuer.companyAddress || issuer.address || '',
+    },
   };
 }
 
@@ -1218,8 +1272,14 @@ export function buildProposalWhatsappSummary(draft: ProposalDraft): string {
 
   const extraCount = draft.scopeItems.length > 6 ? `\n  ... e mais ${draft.scopeItems.length - 6} item(ns).` : '';
 
+  const brandName = draft.issuerSnapshot?.brandName || COMPANY_CONFIG.brandName;
+  const legalName = draft.issuerSnapshot?.legalName || COMPANY_CONFIG.commercialIdentity;
+  const phone = draft.issuerSnapshot?.phoneDisplay ?? COMPANY_CONFIG.contact.phoneDisplay;
+  const website = draft.issuerSnapshot?.websiteUrl ?? COMPANY_CONFIG.websiteUrl;
+  const emissionContact = [draft.issuer.name || brandName, phone].filter(Boolean).join(' | ');
+
   const lines = [
-    `*PROPOSTA COMERCIAL — ${COMPANY_CONFIG.commercialIdentity.toUpperCase()}*`,
+    `*PROPOSTA COMERCIAL — ${legalName.toUpperCase()}*`,
     `Proposta Nº: *${draft.proposalNumber}* | Validade: *${formatIsoDateBr(draft.validUntil)}*`,
     `Cliente: *${draft.client.name || 'A informar'}*${draft.client.contactName ? ` (Resp.: ${draft.client.contactName})` : ''}`,
     `Objeto: *${draft.title}*`,
@@ -1232,8 +1292,8 @@ export function buildProposalWhatsappSummary(draft: ProposalDraft): string {
     `Prazo estimado: ${draft.execution.estimatedTerm}`,
     `Condição de pagamento: ${draft.payment.condition}`,
     '',
-    `Emissão: ${draft.issuer.name || COMPANY_CONFIG.brandName} | ${COMPANY_CONFIG.contact.phoneDisplay}`,
-    COMPANY_CONFIG.websiteUrl,
+    `Emissão: ${emissionContact}`,
+    ...(website ? [website] : []),
   ];
 
   return lines.join('\n');

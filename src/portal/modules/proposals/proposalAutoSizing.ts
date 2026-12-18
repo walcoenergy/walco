@@ -136,7 +136,7 @@ function makeAutoId(prefix: string, idx: number): string {
 
 export function calculateAutoSolarBudget(input: AutoSolarBudgetInput): AutoSolarBudgetResult {
   const cityObj = SOLAR_CITIES.find((c) => c.key === input.cityKey) ?? null;
-  const effectiveHsp = cityObj ? cityObj.hsp : Math.max(1, input.customHsp ?? 5.15);
+  const effectiveHsp = cityObj ? cityObj.hsp : Math.max(1, input.customHsp ?? 5.4);
   const cityLabel = cityObj
     ? cityObj.label
     : `Personalizado (${effectiveHsp.toFixed(2).replace('.', ',')} HSP)`;

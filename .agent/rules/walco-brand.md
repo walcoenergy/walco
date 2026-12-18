@@ -35,3 +35,8 @@ Estas regras são obrigatórias para qualquer código, texto, layout, imagem ou 
 4. **NUNCA inventar dados comerciais** (telefones, WhatsApp, e-mails, endereços, CNPJ, CREA, redes sociais). Não copiar dados fictícios de mockups (ex.: `(62) 9 9999-9999`). Todos os dados institucionais devem residir em `src/config/company.ts` somente após confirmação do proprietário.
 5. **Uniformes e segurança:** nunca apresentar uniformes comuns como substitutos de EPIs ou vestimentas certificadas de proteção elétrica / arco elétrico.
 6. **Padrão de imagens:** alta qualidade visual, preferência por imagens realistas de catálogo no formato horizontal 16:9, salvo solicitação diferente.
+
+## Empresas Emissoras (Propostas e Relatórios)
+- O portal interno suporta múltiplas empresas emissoras cadastradas pelo administrador em `#/empresas` (tabela `public.issuer_companies` e bucket `issuer-logos` no Supabase).
+- Ao selecionar outra empresa emissora em uma proposta comercial ou relatório da Calculadora Solar FV, o nome curto, razão social, slogan, CNPJ, contatos, prefixo de numeração e logos substituem as referências da Walco exclusivamente nos documentos enviados ao cliente (PDF, resumo de WhatsApp, relatório HTML e textos de escopo/modelos).
+- **Nunca** inventar dados comerciais ou logos de empresas terceiras no código-fonte: os dados de novas empresas devem ser inseridos exclusivamente pelo administrador na tela do portal. O site institucional público e a interface administrativa do portal continuam com a marca oficial **Walco**.

@@ -1,11 +1,16 @@
 import { jsPDF } from 'jspdf';
-import { COMPANY_CONFIG } from '../../../config/company';
+import { WALCO_DEFAULT_ISSUER } from '../../shared/issuerCompaniesService';
 import { SOLAR_ORIENTATIONS } from '../solar-calculator/solarCities';
 import {
   calculateSolarEstimate,
   formatEquipmentSummary,
 } from '../solar-calculator/solarMath';
-import { renderSeasonalityChartDataUrl } from '../solar-calculator/solarReportExporter';
+import { calculateSolarPayback } from '../solar-calculator/solarPaybackMath';
+import {
+  renderPaybackChartDataUrl,
+  renderSeasonalityChartDataUrl,
+} from '../solar-calculator/solarReportExporter';
+import { hexToRgb, rebrandText } from './issuerBranding';
 import {
   computeProposalTotals,
   COVER_THEME_OPTIONS,
@@ -22,13 +27,13 @@ interface LoadedImageAsset {
   ratio: number;
 }
 
-function sanitizeFilename(raw: string): string {
+function sanitizeFilename(raw: string, brandFallback = 'Walco'): string {
   const clean = raw
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-zA-Z0-9_-]+/g, '_')
     .replace(/^_+|_+$/g, '');
-  return clean || 'Proposta_Comercial_Walco';
+  return clean || `Proposta_Comercial_${brandFallback}`;
 }
 
 function s(val: unknown): string {
@@ -45,6 +50,7 @@ async function loadImageAsset(
     bottomFadeNavy?: boolean;
   }
 ): Promise<LoadedImageAsset | null> {
+  if (!url) return null;
   try {
     const img = new Image();
     img.crossOrigin = 'anonymous';
@@ -119,13 +125,20 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
   const contentW = pageW - marginX * 2; // 182mm
   const totals = computeProposalTotals(draft);
 
+  const brand = draft.issuerSnapshot ?? WALCO_DEFAULT_ISSUER;
+  const PRIMARY = hexToRgb(brand.primaryColor, [5, 28, 61]);
+  const ACCENT = hexToRgb(brand.accentColor, [110, 196, 20]);
+
   const coverThemeObj =
     COVER_THEME_OPTIONS.find((opt) => opt.key === draft.options.coverTheme) ?? COVER_THEME_OPTIONS[0];
 
+  const logoLightUrl = brand.logoLightUrl || brand.logoDarkUrl;
+  const logoDarkUrl = brand.logoDarkUrl || brand.logoLightUrl;
+
   const [logoLight, logoDark, coverPhoto] = await Promise.all([
-    loadImageAsset('/brand/walco-logo-light.png', { maxWidth: 600, format: 'png' }),
+    loadImageAsset(logoLightUrl, { maxWidth: 600, format: 'png' }),
     draft.options.includeCover
-      ? loadImageAsset('/brand/walco-logo-dark.png', { maxWidth: 650, format: 'png' })
+      ? loadImageAsset(logoDarkUrl, { maxWidth: 650, format: 'png' })
       : Promise.resolve(null),
     draft.options.includeCover
       ? loadImageAsset(coverThemeObj.imagePath, {
@@ -219,12 +232,12 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
     if (coverPhoto) {
       doc.addImage(coverPhoto.dataUrl, 'JPEG', 0, 0, pageW, 106, undefined, 'FAST');
     } else {
-      doc.setFillColor(5, 28, 61);
+      doc.setFillColor(...PRIMARY);
       doc.rect(0, 0, pageW, 106, 'F');
     }
 
-    // Faixa diagonal verde-energia (#6EC414) + bloco azul-marinho (#03152E)
-    doc.setFillColor(110, 196, 20);
+    // Faixa diagonal de destaque + bloco principal
+    doc.setFillColor(...ACCENT);
     doc.triangle(0, 96, pageW, 82, pageW, 86, 'F');
     doc.triangle(0, 96, pageW, 86, 0, 100, 'F');
 
@@ -241,11 +254,11 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(18);
       doc.setTextColor(255, 255, 255);
-      doc.text('WALCO', marginX, 121);
+      doc.text(brand.brandName.toUpperCase(), marginX, 121);
     }
 
     doc.setFillColor(16, 46, 90);
-    doc.setDrawColor(110, 196, 20);
+    doc.setDrawColor(...ACCENT);
     doc.setLineWidth(0.35);
     doc.roundedRect(pageW - marginX - 66, 111, 66, 8, 4, 4, 'FD');
     doc.setFont('helvetica', 'bold');
@@ -264,12 +277,12 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
     doc.setTextColor(148, 163, 184);
-    doc.text(COMPANY_CONFIG.commercialIdentity.toUpperCase(), marginX, 136);
+    doc.text(brand.legalName.toUpperCase(), marginX, 136);
 
     // Corpo claro da capa
     let cy = 157;
 
-    doc.setFillColor(110, 196, 20);
+    doc.setFillColor(...ACCENT);
     doc.rect(marginX, cy - 4, 16, 1.3, 'F');
 
     doc.setFont('helvetica', 'bold');
@@ -298,7 +311,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
     doc.setDrawColor(203, 213, 225);
     doc.setLineWidth(0.35);
     doc.roundedRect(marginX, cy, contentW, 18, 2.5, 2.5, 'FD');
-    doc.setFillColor(110, 196, 20);
+    doc.setFillColor(...ACCENT);
     doc.rect(marginX, cy, 2.2, 18, 'F');
 
     doc.setFont('helvetica', 'bold');
@@ -321,55 +334,81 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
     // Card unificado do cliente na capa (sem redundância nas páginas internas)
     drawPreparedForCard(cy, false);
 
-    // Rodapé executivo da capa (#03152E)
+    // Rodapé executivo da capa
     const coverFootY = pageH - 29;
     doc.setFillColor(3, 21, 46);
     doc.rect(0, coverFootY, pageW, 29, 'F');
-    doc.setFillColor(110, 196, 20);
+    doc.setFillColor(...ACCENT);
     doc.rect(0, coverFootY, pageW, 1.2, 'F');
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9);
     doc.setTextColor(255, 255, 255);
-    doc.text(COMPANY_CONFIG.commercialIdentity, marginX, coverFootY + 8.5);
+    doc.text(brand.legalName, marginX, coverFootY + 8.5);
 
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(203, 213, 225);
-    doc.text(COMPANY_CONFIG.contact.location, marginX, coverFootY + 14);
+    if (brand.location.trim()) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(203, 213, 225);
+      doc.text(brand.location.trim(), marginX, coverFootY + 14);
+    }
 
-    const extraCorp = [draft.issuer.companyRegistration.trim(), draft.issuer.companyAddress.trim()]
+    const extraCorp = [
+      draft.issuer.companyRegistration.trim() || brand.cnpj.trim(),
+      draft.issuer.companyAddress.trim() || brand.address.trim(),
+    ]
       .filter(Boolean)
       .join(' • ');
     if (extraCorp) {
+      doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.5);
       doc.setTextColor(148, 163, 184);
-      doc.text(extraCorp, marginX, coverFootY + 19.5);
+      doc.text(extraCorp, marginX, coverFootY + (brand.location.trim() ? 19.5 : 14));
     }
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.5);
-    doc.setTextColor(122, 201, 24);
-    const phoneTxt = COMPANY_CONFIG.contact.phoneDisplay;
-    const emailTxt = COMPANY_CONFIG.contact.email;
-    const siteTxt = 'walco.com.br';
-    doc.text(phoneTxt, pageW - marginX, coverFootY + 8.5, { align: 'right' });
-    doc.link(pageW - marginX - 38, coverFootY + 5, 38, 5, {
-      url: `https://wa.me/${COMPANY_CONFIG.contact.whatsappDigits}`,
-    });
+    const phoneTxt = brand.phoneDisplay.trim();
+    const waDigits = brand.whatsappDigits.replace(/\D/g, '');
+    const emailTxt = brand.email.trim();
+    const rawWeb = brand.websiteUrl.trim();
+    const siteTxt = rawWeb.replace(/^https?:\/\//i, '').replace(/\/$/, '');
+    const siteLink = rawWeb && /^https?:\/\//i.test(rawWeb) ? rawWeb : rawWeb ? `https://${rawWeb}` : '';
 
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(226, 232, 240);
-    doc.text(emailTxt, pageW - marginX, coverFootY + 14, { align: 'right' });
-    doc.link(pageW - marginX - 50, coverFootY + 10.5, 50, 5, {
-      url: `mailto:${emailTxt}`,
-    });
+    let contactY = coverFootY + 8.5;
+    if (phoneTxt) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.setTextColor(122, 201, 24);
+      doc.text(phoneTxt, pageW - marginX, contactY, { align: 'right' });
+      if (waDigits) {
+        doc.link(pageW - marginX - 38, contactY - 3.5, 38, 5, {
+          url: `https://wa.me/${waDigits}`,
+        });
+      }
+      contactY += 5.5;
+    }
 
-    doc.setTextColor(122, 201, 24);
-    doc.text(siteTxt, pageW - marginX, coverFootY + 19.5, { align: 'right' });
-    doc.link(pageW - marginX - 30, coverFootY + 16, 30, 5, {
-      url: COMPANY_CONFIG.websiteUrl,
-    });
+    if (emailTxt) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(226, 232, 240);
+      doc.text(emailTxt, pageW - marginX, contactY, { align: 'right' });
+      doc.link(pageW - marginX - 50, contactY - 3.5, 50, 5, {
+        url: `mailto:${emailTxt}`,
+      });
+      contactY += 5.5;
+    }
+
+    if (siteTxt) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(122, 201, 24);
+      doc.text(siteTxt, pageW - marginX, contactY, { align: 'right' });
+      if (siteLink) {
+        doc.link(pageW - marginX - 38, contactY - 3.5, 38, 5, {
+          url: siteLink,
+        });
+      }
+    }
 
     doc.addPage();
   }
@@ -384,7 +423,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
   function drawInternalPageHeader(): void {
     doc.setFillColor(3, 21, 46);
     doc.rect(0, 0, pageW * 0.72, 2.2, 'F');
-    doc.setFillColor(110, 196, 20);
+    doc.setFillColor(...ACCENT);
     doc.rect(pageW * 0.72, 0, pageW * 0.28, 2.2, 'F');
 
     if (logoLight) {
@@ -395,7 +434,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(13);
       doc.setTextColor(3, 21, 46);
-      doc.text('WALCO', marginX, 14);
+      doc.text(brand.brandName.toUpperCase(), marginX, 14);
     }
 
     doc.setFont('helvetica', 'bold');
@@ -432,7 +471,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(9.5);
     doc.setTextColor(62, 154, 22);
-    doc.text(s(draft.subtitle || COMPANY_CONFIG.slogan), marginX, y);
+    doc.text(s(draft.subtitle || brand.slogan), marginX, y);
     y += 5;
 
     y = drawPreparedForCard(y, true) + 7;
@@ -680,13 +719,15 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
   ]);
 
   // ---------------------------------------------------------------------------
-  // METODOLOGIA DE ATENDIMENTO WALCO (Opcional)
+  // METODOLOGIA DE EXECUÇÃO (Opcional)
   // ---------------------------------------------------------------------------
   if (draft.options.includeMethodology) {
     ensureSpace(58);
-    drawSectionHeading('METODOLOGIA DE EXECUÇÃO WALCO');
+    drawSectionHeading(`METODOLOGIA DE EXECUÇÃO ${brand.brandName.toUpperCase()}`);
     for (const st of WALCO_METHODOLOGY_STEPS) {
-      const descLines = doc.splitTextToSize(st.description, contentW - 18);
+      const stepTitle = rebrandText(st.title, WALCO_DEFAULT_ISSUER, brand);
+      const stepDesc = rebrandText(st.description, WALCO_DEFAULT_ISSUER, brand);
+      const descLines = doc.splitTextToSize(stepDesc, contentW - 18);
       const stepH = Math.max(10.5, 4.5 + descLines.length * 4 + 2);
       ensureSpace(stepH);
 
@@ -694,7 +735,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
       doc.setDrawColor(226, 232, 240);
       doc.roundedRect(marginX, y, contentW, stepH, 1.8, 1.8, 'FD');
 
-      doc.setFillColor(5, 28, 61);
+      doc.setFillColor(...PRIMARY);
       doc.roundedRect(marginX + 2.5, y + 2.2, 8.5, 6.2, 1.5, 1.5, 'F');
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8);
@@ -704,7 +745,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8.8);
       doc.setTextColor(3, 21, 46);
-      doc.text(st.title, marginX + 14, y + 5.6);
+      doc.text(stepTitle, marginX + 14, y + 5.6);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8);
@@ -725,7 +766,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
   doc.setTextColor(3, 21, 46);
   doc.text('CONDIÇÕES COMERCIAIS', marginX, y);
   y += 2;
-  doc.setFillColor(110, 196, 20);
+  doc.setFillColor(...ACCENT);
   doc.rect(marginX, y, 36, 0.9, 'F');
   y += 6.5;
 
@@ -875,7 +916,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
 
   ensureSpace(totalBoxH + 4);
   doc.setFillColor(236, 248, 225);
-  doc.setDrawColor(110, 196, 20);
+  doc.setDrawColor(...ACCENT);
   doc.setLineWidth(0.5);
   doc.rect(marginX, y, contentW, totalBoxH, 'FD');
 
@@ -927,7 +968,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
   // ---------------------------------------------------------------------------
   drawSectionHeading('7. RESPONSABILIDADES E EXCLUSÕES');
   const respBullets: Array<{ prefix: string; text: string }> = [
-    { prefix: 'A WALCO:', text: draft.responsibilities.walco },
+    { prefix: `A ${brand.brandName.toUpperCase()}:`, text: draft.responsibilities.walco },
     { prefix: 'O CLIENTE:', text: draft.responsibilities.client },
     { prefix: 'NÃO ESTÃO INCLUSOS:', text: draft.responsibilities.exclusions },
   ];
@@ -937,7 +978,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
     const h = lines.length * 4.3 + 2.4;
     ensureSpace(h);
 
-    doc.setFillColor(110, 196, 20);
+    doc.setFillColor(...ACCENT);
     doc.circle(marginX + 1.8, y - 1.1, 0.9, 'F');
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.8);
@@ -977,7 +1018,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(10, 42, 94);
-  doc.text(COMPANY_CONFIG.commercialIdentity.toUpperCase(), marginX, y);
+  doc.text(brand.legalName.toUpperCase(), marginX, y);
   doc.text(
     s(draft.client.name.trim() || 'CLIENTE / CONTRATANTE').toUpperCase(),
     rightSigX,
@@ -990,7 +1031,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
   doc.setFontSize(8.2);
   doc.setTextColor(55, 65, 81);
   const issuerLabel = [
-    draft.issuer.name.trim() || COMPANY_CONFIG.brandName,
+    draft.issuer.name.trim() || brand.brandName,
     draft.issuer.registration.trim(),
   ]
     .filter(Boolean)
@@ -1021,9 +1062,10 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
   );
 
   // ---------------------------------------------------------------------------
-  // ANEXO TÉCNICO COMPLETO — ÚLTIMA PÁGINA EXCLUSIVA (espelhando Calculadora FV)
+  // ANEXOS TÉCNICOS EXCLUSIVOS PARA ENERGIA SOLAR FV / BESS
   // ---------------------------------------------------------------------------
-  if (draft.options.includeSolarAttachment && draft.solarAttachment) {
+  const isSolarProposal = draft.category === 'solar_bess';
+  if (isSolarProposal && draft.solarAttachment) {
     const att = draft.solarAttachment;
     const calc = calculateSolarEstimate({
       dcPowerKwp: att.dcPowerKwp,
@@ -1068,7 +1110,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9.5);
-    doc.setTextColor(5, 28, 61);
+    doc.setTextColor(...PRIMARY);
     const attTitleLines = doc.splitTextToSize(
       att.projectName || 'Estudo Técnico de Geração Fotovoltaica',
       contentW - 64
@@ -1119,7 +1161,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.2);
     doc.text('ESTIMATIVA DE GERAÇÃO DIÁRIA E ANUAL', c2x + 4, y + 5.2);
-    doc.setTextColor(5, 28, 61);
+    doc.setTextColor(...PRIMARY);
     doc.setFontSize(13);
     doc.text(`${fmtDec(calc.dailyKwh, 1)} kWh/dia`, c2x + 4, y + 12.2);
     doc.setTextColor(75, 85, 99);
@@ -1189,7 +1231,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
       doc.setFillColor(248, 250, 252);
       doc.setDrawColor(203, 213, 225);
       doc.roundedRect(marginX, y, contentW, 8.2, 1.8, 1.8, 'FD');
-      doc.setTextColor(5, 28, 61);
+      doc.setTextColor(...PRIMARY);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.6);
       doc.text('Equipamentos Especificados:', marginX + 3.5, y + 5.3);
@@ -1200,7 +1242,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
     }
 
     // Gráfico de Sazonalidade Mensal em alta resolução
-    doc.setTextColor(5, 28, 61);
+    doc.setTextColor(...PRIMARY);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9.8);
     doc.text('Estimativa de Sazonalidade Mensal (Jan a Dez)', marginX, y + 2.5);
@@ -1224,7 +1266,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
     }
 
     // Tabela completa 12 meses (Jan–Jun e Jul–Dez lado a lado)
-    doc.setTextColor(5, 28, 61);
+    doc.setTextColor(...PRIMARY);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9.2);
     doc.text('Estimativa Mensal de Geração e Estimativa de Economia', marginX, y + 2);
@@ -1238,7 +1280,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
       startX: number,
       startY: number
     ) => {
-      doc.setFillColor(5, 28, 61);
+      doc.setFillColor(...PRIMARY);
       doc.rect(startX, startY, halfW, rowH, 'F');
       doc.setTextColor(255, 255, 255);
       doc.setFont('helvetica', 'bold');
@@ -1270,7 +1312,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
         );
         doc.text(`${pt.deltaPercent >= 0 ? '+' : ''}${pt.deltaPercent}%`, startX + 21, ry + 3.9);
 
-        doc.setTextColor(5, 28, 61);
+        doc.setTextColor(...PRIMARY);
         doc.text(`${fmtInt(pt.generationKwh)} kWh`, startX + 34, ry + 3.9);
 
         doc.setTextColor(31, 41, 55);
@@ -1289,6 +1331,216 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
     doc.setFontSize(7.4);
     doc.setTextColor(100, 116, 139);
     doc.text(annexNote, marginX, y, { align: 'justify', maxWidth: contentW });
+
+    // -------------------------------------------------------------------------
+    // ANEXO TÉCNICO — ESTIMATIVA DE PAYBACK E RETORNO FINANCEIRO (25 ANOS)
+    // -------------------------------------------------------------------------
+    const payback = calculateSolarPayback({
+      investmentBrl: totals.totalBrl,
+      year1AnnualKwh: calc.annualKwh,
+      tariffBrl: att.tariffBrl,
+      config: draft.paybackConfig,
+    });
+
+    if (payback.isValid) {
+      const paybackChartImg = renderPaybackChartDataUrl(payback);
+      doc.addPage();
+      drawInternalPageHeader();
+      y = topStartY;
+
+      drawSectionHeading('ANEXO TÉCNICO — ESTIMATIVA DE PAYBACK E RETORNO FINANCEIRO (25 ANOS)');
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.8);
+      doc.setTextColor(75, 85, 99);
+      doc.text(
+        `Investimento Base: ${formatCurrencyBrl(payback.investmentBrl)} • Tarifa Inicial: ${formatCurrencyBrl(att.tariffBrl)}/kWh • Reajuste ${fmtDec(payback.config.tariffEscalationPercent, 1)}% a.a. • Degradação ${fmtDec(payback.config.panelDegradationPercent, 2)}% a.a.`,
+        marginX,
+        y + 1.5,
+        { maxWidth: contentW }
+      );
+      y += 6.5;
+
+      // 4 Cards KPI Financeiros (2x2)
+      // Card 1: Payback Simples e Descontado (Destaque Escuro)
+      doc.setFillColor(3, 21, 46);
+      doc.roundedRect(marginX, y, cardW, cardH, 2.2, 2.2, 'F');
+      doc.setTextColor(140, 224, 0);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      doc.text('PAYBACK SIMPLES ESTIMADO', marginX + 4, y + 5.2);
+      doc.setTextColor(255, 255, 255);
+      doc.setFontSize(13.5);
+      doc.text(payback.simplePaybackLabel, marginX + 4, y + 12.2);
+      doc.setTextColor(203, 213, 225);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.1);
+      doc.text(
+        `Payback Descontado (TMA ${fmtDec(payback.config.discountRatePercent, 1)}%): ${payback.discountedPaybackLabel}`,
+        marginX + 4,
+        y + 17.3
+      );
+
+      // Card 2: Estimativa de Economia 25 anos
+      doc.setFillColor(244, 247, 250);
+      doc.setDrawColor(226, 232, 240);
+      doc.roundedRect(c2x, y, cardW, cardH, 2.2, 2.2, 'FD');
+      doc.setTextColor(75, 85, 99);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      doc.text('ESTIMATIVA DE ECONOMIA EM 25 ANOS', c2x + 4, y + 5.2);
+      doc.setTextColor(4, 120, 87);
+      doc.setFontSize(12.5);
+      doc.text(formatCurrencyBrl(payback.totalNetSavings25yBrl), c2x + 4, y + 12.2);
+      doc.setTextColor(75, 85, 99);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.1);
+      doc.text(
+        `Lucro Líquido Estimado: ${formatCurrencyBrl(payback.netProfit25yBrl)}`,
+        c2x + 4,
+        y + 17.3
+      );
+
+      // Card 3: ROI e TIR
+      const pRow2y = y + cardH + 3.5;
+      doc.setFillColor(244, 247, 250);
+      doc.setDrawColor(226, 232, 240);
+      doc.roundedRect(marginX, pRow2y, cardW, cardH, 2.2, 2.2, 'FD');
+      doc.setTextColor(75, 85, 99);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      doc.text('ROI E TAXA INTERNA DE RETORNO (TIR)', marginX + 4, pRow2y + 5.2);
+      doc.setTextColor(...PRIMARY);
+      doc.setFontSize(12.5);
+      doc.text(`ROI ${fmtDec(payback.roi25yPercent, 0)}%`, marginX + 4, pRow2y + 12.2);
+      doc.setTextColor(75, 85, 99);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.1);
+      doc.text(
+        `TIR Estimada: ${payback.irrPercent !== null ? `${fmtDec(payback.irrPercent, 1)}% a.a.` : 'N/A'}`,
+        marginX + 4,
+        pRow2y + 17.3
+      );
+
+      // Card 4: VPL e Lei 14.300
+      doc.setFillColor(244, 247, 250);
+      doc.setDrawColor(226, 232, 240);
+      doc.roundedRect(c2x, pRow2y, cardW, cardH, 2.2, 2.2, 'FD');
+      doc.setTextColor(75, 85, 99);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      doc.text('VPL E PREMISSAS LEI 14.300', c2x + 4, pRow2y + 5.2);
+      doc.setTextColor(...PRIMARY);
+      doc.setFontSize(12.5);
+      doc.text(formatCurrencyBrl(payback.npvBrl), c2x + 4, pRow2y + 12.2);
+      doc.setTextColor(75, 85, 99);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.1);
+      doc.text(
+        `Autoconsumo ${fmtDec(payback.config.simultaneousConsumptionPercent, 0)}% • Fio B ${fmtDec(payback.config.fioBSharePercent, 0)}% (escalonado)`,
+        c2x + 4,
+        pRow2y + 17.3
+      );
+
+      y = pRow2y + cardH + 5;
+
+      // Gráfico Fluxo de Caixa Acumulado (Ano 0 a 25)
+      doc.setTextColor(...PRIMARY);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      doc.text('Fluxo de Caixa Acumulado Estimado (Ano 0 a Ano 25)', marginX, y + 2);
+      y += 4;
+
+      if (paybackChartImg) {
+        const pChartH = 50;
+        doc.setDrawColor(226, 232, 240);
+        doc.roundedRect(marginX, y, contentW, pChartH, 2, 2, 'S');
+        doc.addImage(
+          paybackChartImg,
+          'JPEG',
+          marginX + 1,
+          y + 1,
+          contentW - 2,
+          pChartH - 2,
+          undefined,
+          'FAST'
+        );
+        y += pChartH + 4.5;
+      }
+
+      // Tabela Anual Compacta (Anos 1-13 à esquerda, Anos 14-25 à direita)
+      doc.setTextColor(...PRIMARY);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.2);
+      doc.text('Projeção Anual de Geração, Economia e Saldo Acumulado', marginX, y + 2);
+      y += 4;
+
+      const pRowH = 4.9;
+      const drawPaybackHalfTable = (
+        rows: typeof payback.yearlySeries,
+        startX: number,
+        startY: number
+      ) => {
+        doc.setFillColor(...PRIMARY);
+        doc.rect(startX, startY, halfW, pRowH, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.3);
+        doc.text('Ano', startX + 2, startY + 3.4);
+        doc.text('Est. Geração', startX + 17, startY + 3.4);
+        doc.text('Est. Economia', startX + 41, startY + 3.4);
+        doc.text('Acumulado', startX + halfW - 2, startY + 3.4, { align: 'right' });
+
+        rows.forEach((row, idx) => {
+          const ry = startY + pRowH * (idx + 1);
+          if (row.isPaybackYear) {
+            doc.setFillColor(236, 253, 245);
+            doc.rect(startX, ry, halfW, pRowH, 'F');
+          } else if (idx % 2 === 1) {
+            doc.setFillColor(244, 247, 250);
+            doc.rect(startX, ry, halfW, pRowH, 'F');
+          }
+          doc.setDrawColor(226, 232, 240);
+          doc.line(startX, ry + pRowH, startX + halfW, ry + pRowH);
+
+          doc.setFont('helvetica', row.isPaybackYear ? 'bold' : 'normal');
+          doc.setFontSize(6.7);
+          doc.setTextColor(row.isPaybackYear ? 6 : 31, row.isPaybackYear ? 95 : 41, row.isPaybackYear ? 70 : 55);
+          doc.text(`${row.yearIndex} (${row.calendarYear})`, startX + 2, ry + 3.4);
+
+          doc.setTextColor(51, 65, 85);
+          doc.text(`${fmtInt(row.generationKwh)} kWh`, startX + 17, ry + 3.4);
+
+          doc.setTextColor(...PRIMARY);
+          doc.text(formatCurrencyBrl(row.netCashFlowBrl), startX + 41, ry + 3.4);
+
+          const isNeg = row.cumulativeCashFlowBrl < 0;
+          doc.setFont('helvetica', row.isPaybackYear ? 'bold' : 'normal');
+          doc.setTextColor(isNeg ? 180 : 4, isNeg ? 83 : 120, isNeg ? 9 : 87);
+          doc.text(formatCurrencyBrl(row.cumulativeCashFlowBrl), startX + halfW - 2, ry + 3.4, {
+            align: 'right',
+          });
+        });
+      };
+
+      const leftRows = payback.yearlySeries.slice(0, 13);
+      const rightRows = payback.yearlySeries.slice(13);
+      drawPaybackHalfTable(leftRows, marginX, y);
+      if (rightRows.length > 0) {
+        drawPaybackHalfTable(rightRows, marginX + halfW + 4, y);
+      }
+      y += pRowH * (leftRows.length + 1) + 4;
+
+      const omText =
+        payback.config.annualMaintenancePercent > 0
+          ? `, O&M anual de ${fmtDec(payback.config.annualMaintenancePercent, 1)}% do investimento`
+          : '';
+      const paybackNote = `Nota explicativa (Lei 14.300): Todos os valores apresentados são estimativas financeiras baseadas em premissas referenciais: reajuste tarifário de ${fmtDec(payback.config.tariffEscalationPercent, 1)}% a.a., degradação média dos módulos de ${fmtDec(payback.config.panelDegradationPercent, 2)}% a.a.${omText} e Taxa Mínima de Atratividade (TMA) de ${fmtDec(payback.config.discountRatePercent, 1)}% a.a. Considera-se ${fmtDec(payback.config.simultaneousConsumptionPercent, 0)}% de autoconsumo simultâneo (isento) e cobrança progressiva do Fio B (${fmtDec(payback.config.fioBSharePercent, 0)}% da tarifa sobre a parcela injetada na rede: 45% em 2025, 60% em 2026, 75% em 2027 e 90% a partir de 2028). O retorno efetivo depende do perfil de consumo real, bandeiras tarifárias e regras da distribuidora.`;
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(7.1);
+      doc.setTextColor(100, 116, 139);
+      doc.text(paybackNote, marginX, y, { align: 'justify', maxWidth: contentW });
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1305,7 +1557,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
     doc.setFontSize(7.5);
     doc.setTextColor(10, 42, 94);
     doc.text(
-      `${COMPANY_CONFIG.commercialIdentity.toUpperCase()} | PROPOSTA COMERCIAL`,
+      `${brand.legalName.toUpperCase()} | PROPOSTA COMERCIAL`,
       marginX,
       pageH - 10
     );
@@ -1316,7 +1568,7 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
   }
 
   const clientSlug = draft.client.name.trim() || 'Cliente';
-  const fileName = `${sanitizeFilename(draft.proposalNumber)}_${sanitizeFilename(clientSlug)}.pdf`;
+  const fileName = `${sanitizeFilename(draft.proposalNumber, brand.brandName)}_${sanitizeFilename(clientSlug, brand.brandName)}.pdf`;
   doc.save(fileName);
   return fileName;
 }

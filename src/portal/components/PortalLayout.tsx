@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import {
+  Building2,
   ExternalLink,
   FileText,
   LayoutDashboard,
@@ -23,6 +24,7 @@ import { ROLE_BADGE_CLASSES, ROLE_LABELS, type PortalModuleDefinition } from '..
 const MODULE_ICONS: Record<PortalModuleDefinition['icon'], typeof LayoutDashboard> = {
   'layout-dashboard': LayoutDashboard,
   users: Users,
+  building: Building2,
   wrench: Wrench,
   'file-text': FileText,
   zap: Zap,

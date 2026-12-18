@@ -163,7 +163,7 @@ export function calculateSolarEstimate(input: SolarCalculationInput): SolarCalcu
   const orientationFactor = getOrientationFactor(orientation);
   const tiltFactor = getTiltFactor(tiltDegrees, cityObj?.lat);
   const dataSourceLabel = cityObj
-    ? 'CRESESB / INPE (12 meses) + Orientação/Inclinação'
+    ? 'Atlas Solar Brasileiro 2ª Ed. (INPE / CRESESB — 12 meses)'
     : 'HSP Manual + Curva Sazonal';
 
   if (
@@ -354,6 +354,17 @@ export interface WhatsappProposalParams {
   input: SolarCalculationInput;
   result: SolarCalculationResult;
   equipment?: SolarEquipmentDetails;
+  brand?: {
+    brandName: string;
+    legalName: string;
+    slogan?: string;
+  };
+  payback?: {
+    investmentBrl: number;
+    simplePaybackLabel: string;
+    totalNetSavings25yBrl: number;
+    roi25yPercent: number;
+  };
 }
 
 export function formatWhatsappProposalSummary({
@@ -363,14 +374,21 @@ export function formatWhatsappProposalSummary({
   input,
   result,
   equipment,
+  brand,
+  payback,
 }: WhatsappProposalParams): string {
   const equipmentLine = formatEquipmentSummary(equipment);
   const orientLabel =
     SOLAR_ORIENTATIONS.find((o) => o.key === input.orientation)?.label ?? 'Norte (0°)';
   const tiltInfo =
     input.tiltDegrees !== undefined ? ` • Inclinação: ${input.tiltDegrees}°` : '';
+  const brandUpper = (brand?.brandName || 'Walco').toUpperCase();
+  const legalName = brand?.legalName || 'Walco Serviços de Energia Elétrica';
+  const sloganText = brand ? brand.slogan?.trim() || '' : 'Soluções em Energia';
+  const footerLine = sloganText ? `_${legalName} — ${sloganText}_` : `_${legalName}_`;
+
   const lines = [
-    '*ESTIMATIVA DE GERAÇÃO SOLAR FOTOVOLTAICA — WALCO*',
+    `*ESTIMATIVA DE GERAÇÃO SOLAR FOTOVOLTAICA — ${brandUpper}*`,
     projectName?.trim() ? `Projeto: *${projectName.trim()}*` : '',
     clientName?.trim() ? `Cliente: ${clientName.trim()}` : '',
     `Localização: *${cityLabel}* (HSP: ${formatNumberPtBr(input.hsp, 2)} kWh/m²/dia)`,
@@ -395,8 +413,17 @@ export function formatWhatsappProposalSummary({
     `• Tarifa considerada: ${formatCurrencyPtBr(input.tariffBrl)}/kWh`,
     `• Economia Mensal Estimada: *${formatCurrencyPtBr(result.monthlySavingsBrl)}/mês*`,
     `• Economia Anual Estimada: *${formatCurrencyPtBr(result.annualSavingsBrl)}/ano*`,
+    ...(payback && payback.investmentBrl > 0
+      ? [
+          '',
+          '*Estimativa de Payback (25 Anos • Lei 14.300):*',
+          `• Investimento Base: ${formatCurrencyPtBr(payback.investmentBrl)}`,
+          `• Payback Simples Estimado: *${payback.simplePaybackLabel}*`,
+          `• Economia Acumulada (25 anos): *${formatCurrencyPtBr(payback.totalNetSavings25yBrl)}* (ROI ${Math.round(payback.roi25yPercent)}%)`,
+        ]
+      : []),
     '',
-    '_Walco Serviços de Energia Elétrica — Soluções em Energia_',
+    footerLine,
   ].filter((line, idx, arr) => {
     if (line !== '') return true;
     return idx > 0 && arr[idx - 1] !== '';
