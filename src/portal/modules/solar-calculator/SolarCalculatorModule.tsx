@@ -719,51 +719,51 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
     <div className="space-y-6">
       {/* Top SaaS Module Header */}
       <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm sm:p-6">
-        <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-          <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-walco-navy-900 px-3 py-1 text-[11px] font-bold tracking-wider text-walco-green-400 uppercase">
-                <Sun className="h-3.5 w-3.5" />
-                <span>Engenharia Solar FV</span>
+        <div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-walco-navy-900 px-3 py-1 text-[11px] font-bold tracking-wider whitespace-nowrap text-walco-green-400 uppercase">
+              <Sun className="h-3.5 w-3.5 shrink-0" />
+              <span>Engenharia Solar FV</span>
+            </span>
+
+            {/* Lei 14.300 Dynamic Badge */}
+            {hasAcPower ? (
+              <span
+                data-testid="regulatory-badge"
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold whitespace-nowrap ${
+                  result.regulatoryClass === 'microgeracao'
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                    : 'border-amber-300 bg-amber-50 text-amber-900'
+                }`}
+              >
+                <Zap className="h-3.5 w-3.5 shrink-0" />
+                <span>Lei 14.300: {result.regulatoryLabel}</span>
               </span>
-
-              {/* Lei 14.300 Dynamic Badge */}
-              {hasAcPower ? (
-                <span
-                  data-testid="regulatory-badge"
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${
-                    result.regulatoryClass === 'microgeracao'
-                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                      : 'border-amber-300 bg-amber-50 text-amber-900'
-                  }`}
-                >
-                  <Zap className="h-3.5 w-3.5" />
-                  <span>Lei 14.300: {result.regulatoryLabel}</span>
-                </span>
-              ) : (
-                <span
-                  data-testid="regulatory-badge"
-                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-600"
-                >
-                  <Zap className="h-3.5 w-3.5 text-slate-400" />
-                  <span>Lei 14.300: aguardando potência do inversor</span>
-                </span>
-              )}
-            </div>
-
-            <h2 className="mt-3 text-xl font-bold tracking-tight text-walco-navy-900 sm:text-2xl">
-              Calculadora Solar FV — Estimativa de Geração e Overload
-            </h2>
-            <p className="mt-1 text-sm text-walco-graphite-600">
-              Dimensionamento instantâneo de geração fotovoltaica, sobrecarga CC/CA, perda por
-              clipping e sazonalidade mensal.
-            </p>
+            ) : (
+              <span
+                data-testid="regulatory-badge"
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold whitespace-nowrap text-slate-600"
+              >
+                <Zap className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                <span>Lei 14.300: aguardando potência do inversor</span>
+              </span>
+            )}
           </div>
 
-          {/* Actions: Issuer Selector + Copy WhatsApp, Export PDF, Interactive HTML */}
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <h2 className="mt-3 text-xl font-bold tracking-tight text-walco-navy-900 sm:text-2xl">
+            Calculadora Solar FV — Estimativa de Geração e Overload
+          </h2>
+          <p className="mt-1 text-sm text-walco-graphite-600">
+            Dimensionamento instantâneo de geração fotovoltaica, sobrecarga CC/CA, perda por
+            clipping e sazonalidade mensal.
+          </p>
+        </div>
+
+        {/* Actions: Issuer Selector + Copy WhatsApp, Export PDF, Interactive HTML */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-100 pt-4">
+          <div>
             {issuers.length > 1 && (
-              <label className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-walco-surface px-2.5 py-1.5 text-xs font-semibold text-walco-navy-900">
+              <label className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-walco-surface px-3 py-2 text-xs font-semibold text-walco-navy-900">
                 <span className="text-[11px] font-bold text-walco-graphite-600 uppercase">
                   Empresa:
                 </span>
@@ -780,11 +780,14 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
                 </select>
               </label>
             )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={!result.isValid}
               onClick={() => void handleCopyProposal()}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-bold shadow-sm transition-all sm:text-sm ${
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold shadow-sm transition-all ${
                 copied
                   ? 'bg-emerald-600 text-white'
                   : 'border border-slate-300 bg-white text-walco-navy-900 hover:border-walco-navy-900 hover:bg-walco-surface'
@@ -807,7 +810,7 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
               type="button"
               disabled={!result.isValid || exportingPdf}
               onClick={() => void handleExportPdf()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-walco-navy-900 px-3.5 py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-walco-navy-800 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-walco-navy-900 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-walco-navy-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {exportingPdf ? (
                 <Loader2 className="h-4 w-4 animate-spin text-walco-green-400" />
@@ -822,7 +825,7 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
               disabled={!result.isValid}
               onClick={handleExportInteractiveHtml}
               title="Gera um arquivo HTML único com gráfico interativo para enviar ao cliente ou abrir offline"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600/35 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-900 transition-colors hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600/35 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-900 transition-colors hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
               <span>Relatório Interativo (.html)</span>
