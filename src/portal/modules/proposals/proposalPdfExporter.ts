@@ -642,8 +642,16 @@ export async function exportCommercialProposalPdf(draft: ProposalDraft): Promise
 
   const scopeList = draft.scopeItems.length > 0 ? draft.scopeItems : [];
   scopeList.forEach((item, idx) => {
-    const descLines = doc.splitTextToSize(s(item.description || 'Item técnico'), scopeCols[1] - 5);
-    const noteLines = doc.splitTextToSize(s(item.notes || '—'), scopeCols[3] - 5);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.4);
+    const descLines = doc.splitTextToSize(s(item.description || 'Item técnico'), scopeCols[1] - 5.5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    const noteLines = doc.splitTextToSize(s(item.notes || '—'), scopeCols[3] - 5.5);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.4);
     const qtyText = item.included
       ? 'Incluso'
       : `${s(item.quantity || '1')}${item.unit ? ` ${s(item.unit)}` : ''}`;

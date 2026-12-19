@@ -1,5 +1,6 @@
 import type { SolarOrientation } from '../solar-calculator/solarCities';
 import type { PaybackConfig } from '../solar-calculator/solarPaybackMath';
+import type { ProposalCostSheet } from './costEngineering/costTypes';
 
 export type ProposalCategory =
   | 'servicos_eletricos'
@@ -61,6 +62,7 @@ export type ProposalPricingMode = 'grouped' | 'itemized';
 export type ProposalCoverTheme =
   | 'bess-solar'
   | 'solar-usina'
+  | 'solar-residencial'
   | 'solar-telhado'
   | 'rsd-emergencia'
   | 'rsd-controlbox'
@@ -252,6 +254,8 @@ export interface ProposalDraft {
   options: ProposalVisualOptions;
   solarAttachment: ProposalSolarAttachment | null;
   paybackConfig?: Partial<PaybackConfig>;
+  /** Planilha interna de custos — NUNCA gravada em commercial_proposals.payload (vive em proposal_cost_sheets). */
+  costSheet?: ProposalCostSheet | null;
 }
 
 export interface ProposalPricedRow {

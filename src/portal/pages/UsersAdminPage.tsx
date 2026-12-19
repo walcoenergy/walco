@@ -755,6 +755,7 @@ export function UsersAdminPage() {
                               canView: prev.propostas?.canView ?? false,
                               canEdit: false,
                             },
+                            catalogo: { canView: false, canEdit: false },
                           }));
                         }
                       }}
@@ -828,7 +829,9 @@ export function UsersAdminPage() {
                       Permissões por Módulo
                     </div>
                     <div className="mt-3 space-y-2">
-                      {manageableModules.map((m) => {
+                      {manageableModules
+                        .filter((m) => !(newRole === 'cliente' && m.slug === 'catalogo'))
+                        .map((m) => {
                         const grant = newGrants[m.slug] ?? { canView: false, canEdit: false };
                         const lockReadOnly = newRole === 'cliente' && m.slug === 'propostas';
                         return (
@@ -1010,6 +1013,7 @@ export function UsersAdminPage() {
                               canView: prev.propostas?.canView ?? false,
                               canEdit: false,
                             },
+                            catalogo: { canView: false, canEdit: false },
                           }));
                         }
                       }}
@@ -1054,7 +1058,9 @@ export function UsersAdminPage() {
                       </p>
                     ) : (
                       <div className="mt-3 space-y-2">
-                        {manageableModules.map((m) => {
+                        {manageableModules
+                          .filter((m) => !(editRole === 'cliente' && m.slug === 'catalogo'))
+                          .map((m) => {
                           const grant = editGrants[m.slug] ?? { canView: false, canEdit: false };
                           const lockReadOnly = editRole === 'cliente' && m.slug === 'propostas';
                           return (

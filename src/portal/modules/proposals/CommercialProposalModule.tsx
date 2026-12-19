@@ -64,6 +64,9 @@ import {
   type SolarSimulationRecord,
 } from '../solar-calculator/solarSimulationsService';
 import { parseEnergyBillFile, type ParsedEnergyBill } from './billParserService';
+import { CostEngineeringPanel } from './costEngineering/CostEngineeringPanel';
+import { computeCostSheetTotals, kwpFromSheet } from './costEngineering/costMath';
+import { loadProposalCostSheet } from './costEngineering/costSheetService';
 import { KanbanStagesManagerModal } from './KanbanStagesManagerModal';
 import {
   calculateAutoSolarBudget,
@@ -135,7 +138,7 @@ const BOARD_LAYOUT_STORAGE_KEY = 'walco_proposals_board_layout_v1';
 const STAGE_PHASE_STORAGE_KEY = 'walco_proposals_stage_phase_v1';
 
 type ModuleViewMode = 'board' | 'list' | 'editor';
-type EditorStep = 1 | 2 | 3 | 4 | 5;
+type EditorStep = 0 | 1 | 2 | 3 | 4 | 5;
 type StagePhaseFilter = 'all' | 'comercial' | 'operacional';
 
 const COMERCIAL_STAGE_SLUGS = new Set([
@@ -167,7 +170,8 @@ function matchesStagePhase(stage: KanbanStageRecord, phase: StagePhaseFilter): b
   );
 }
 
-const EDITOR_STEPS: Array<{ step: EditorStep; title: string; short: string }> = [
+const EDITOR_STEPS: Array<{ step: EditorStep; title: string; short: string; internal?: boolean }> = [
+  { step: 0, title: '0. Engenharia de Custos (Interno)', short: 'Custos (Interno)', internal: true },
   { step: 1, title: '1. Cliente & Capa', short: 'Cliente & Capa' },
   { step: 2, title: '2. Escopo & Prazo', short: 'Escopo & Prazo' },
   { step: 3, title: '3. Investimento & Pagamento', short: 'Investimento' },
@@ -325,6 +329,7 @@ export function CommercialProposalModule() {
     isClient ? 'list' : readInitialViewMode()
   );
   const [editorStep, setEditorStep] = useState<EditorStep>(1);
+  const [editorSessionKey, setEditorSessionKey] = useState(0);
   const [boardLayout, setBoardLayout] = useState<KanbanBoardLayout>(() => readInitialBoardLayout());
   const [stagePhaseFilter, setStagePhaseFilter] = useState<StagePhaseFilter>(() =>
     readInitialStagePhase()
@@ -440,9 +445,11 @@ export function CommercialProposalModule() {
 
   const billFileInputRef = useRef<HTMLInputElement | null>(null);
   const allocatedNumbersRef = useRef<Set<string>>(new Set());
+  const draftRequestSeqRef = useRef(0);
   const [parsingBill, setParsingBill] = useState(false);
   const [billParseError, setBillParseError] = useState<string | null>(null);
   const [parsedBill, setParsedBill] = useState<ParsedEnergyBill | null>(null);
+  const [confirmReplaceWithBill, setConfirmReplaceWithBill] = useState<boolean | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
@@ -878,42 +885,108 @@ export function CommercialProposalModule() {
       history.length + 1,
       activeIssuerSnapshot
     );
-    if (draft.client.name.trim() && !draft.id) {
-      fresh.client = { ...draft.client };
-    }
-    if (draft.id) {
-      fresh.id = draft.id;
-      fresh.status = draft.status;
-      fresh.assignedTo = draft.assignedTo;
-      fresh.proposalNumber = draft.proposalNumber;
-      fresh.issuerCompanyId = draft.issuerCompanyId;
-      fresh.issuerSnapshot = draft.issuerSnapshot;
-    } else {
-      fresh.assignedTo = profile?.id ?? null;
-    }
-    setDraft(fresh);
+    const hasCostSheet = Boolean(draft.costSheet);
+    const hasSyncedBudget = hasCostSheet && computeProposalTotals(draft).totalBrl > 0;
+
+    setDraft((prev) => ({
+      ...fresh,
+      id: prev.id,
+      status: prev.id ? prev.status : 'em_orcamento',
+      assignedTo: prev.assignedTo ?? profile?.id ?? null,
+      clientUserId: prev.clientUserId,
+      proposalNumber: prev.proposalNumber || fresh.proposalNumber,
+      issuerCompanyId: prev.issuerCompanyId ?? fresh.issuerCompanyId,
+      issuerSnapshot: prev.issuerSnapshot ?? fresh.issuerSnapshot,
+      client: prev.client.name.trim() ? { ...prev.client } : fresh.client,
+      costSheet: prev.costSheet ?? null,
+      pricingMode: hasSyncedBudget ? prev.pricingMode : fresh.pricingMode,
+      scopeItems: hasSyncedBudget ? prev.scopeItems : fresh.scopeItems,
+      investmentItems: hasSyncedBudget ? prev.investmentItems : fresh.investmentItems,
+      solarAttachment: prev.solarAttachment ?? fresh.solarAttachment,
+    }));
     setToast({
       type: 'ok',
-      text: `Modelo "${PROPOSAL_CATEGORY_LABELS[fresh.category]}" carregado com capas exclusivas da categoria.`,
+      text: hasCostSheet
+        ? `Modelo "${PROPOSAL_CATEGORY_LABELS[fresh.category]}" aplicado preservando sua planilha da Etapa 0.`
+        : `Modelo "${PROPOSAL_CATEGORY_LABELS[fresh.category]}" carregado com capas exclusivas da categoria.`,
     });
+  };
+
+  const resetAuxEditorStates = () => {
+    setQuickDcKwp('');
+    setQuickAcKw('');
+    setQuickCityKey(SOLAR_CITIES[0].key);
+    setQuickCustomHsp('5.40');
+    setQuickOrientation('norte');
+    setQuickTiltDegrees('15');
+    setQuickPrPercent('79');
+    setQuickTariffBrl('1.10');
+    setAnnexMode('quick');
+
+    setAutoConsumptionKwh('');
+    setAutoPhase('bifasico');
+    setAutoSubtractAvailability(true);
+    setAutoCityKey(SOLAR_CITIES[0].key);
+    setAutoOrientation('norte');
+    setAutoTiltDegrees('15');
+    setAutoTariffBrl('1.10');
+    setAssistantOpen(false);
+
+    setParsedBill(null);
+    setBillParseError(null);
+    setConfirmReplaceWithBill(null);
+    setSelectedCardId(null);
+    setToast(null);
   };
 
   const handleStartNewProposalEditor = () => {
     if (!canEdit) return;
-    const fresh = createProposalFromTemplate(
+    try {
+      window.sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+    } catch {
+      // noop
+    }
+
+    resetAuxEditorStates();
+    const reqSeq = ++draftRequestSeqRef.current;
+    setEditorSessionKey((k) => k + 1);
+
+    const defaultSnap = defaultIssuer ? recordToSnapshot(defaultIssuer) : WALCO_DEFAULT_ISSUER;
+    const base = createProposalFromTemplate(
       'adequacao_rsd',
       profile?.full_name ?? '',
       history.length + 1,
-      activeIssuerSnapshot
+      defaultSnap
     );
-    fresh.status = 'em_orcamento';
-    fresh.assignedTo = profile?.id ?? null;
+    const fresh: ProposalDraft = {
+      ...base,
+      id: undefined,
+      title: '',
+      subtitle: '',
+      client: {
+        name: '',
+        contactName: '',
+        document: '',
+        phone: '',
+        email: '',
+        address: '',
+      },
+      scopeItems: [],
+      investmentItems: [],
+      discountValue: 0,
+      costSheet: undefined,
+      solarAttachment: null,
+      paybackConfig: undefined,
+      status: 'em_orcamento',
+      assignedTo: profile?.id ?? null,
+    };
     setDraft(fresh);
     setEditorStep(1);
     setViewMode('editor');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
 
-    void allocateProposalNumber(activeIssuerSnapshot.id).then(({ proposalNumber }) => {
-      if (!proposalNumber) return;
+    void allocateProposalNumber(defaultSnap.id).then(({ proposalNumber }) => {
+      if (!proposalNumber || draftRequestSeqRef.current !== reqSeq) return;
       allocatedNumbersRef.current.add(proposalNumber);
       setDraft((prev) => (!prev.id ? { ...prev, proposalNumber } : prev));
     });
@@ -924,11 +997,18 @@ export function CommercialProposalModule() {
       setSelectedCardId(record.id);
       return;
     }
+    resetAuxEditorStates();
+    const reqSeq = ++draftRequestSeqRef.current;
+    setEditorSessionKey((k) => k + 1);
     setDraft(mergeDraftPayload(record));
     setSelectedCardId(null);
     setEditorStep(1);
     setViewMode('editor');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    void loadProposalCostSheet(record.id).then(({ sheet }) => {
+      if (!sheet || draftRequestSeqRef.current !== reqSeq) return;
+      setDraft((prev) => (prev.id === record.id ? { ...prev, costSheet: sheet } : prev));
+    });
   };
 
   const handleAddScopeItem = (included: boolean) => {
@@ -1053,6 +1133,131 @@ export function CommercialProposalModule() {
     });
   };
 
+  const handleApplyBillClientAndTariffOnly = () => {
+    if (!parsedBill) return;
+    const matchedCityKey = findBestMatchingCityKey(parsedBill.city, parsedBill.state);
+    const cityMeta = SOLAR_CITIES.find((c) => c.key === matchedCityKey) ?? SOLAR_CITIES[0];
+    const effectiveTariff =
+      parsedBill.effectiveTariffBrl > 0
+        ? parsedBill.effectiveTariffBrl
+        : Number(autoTariffBrl.replace(',', '.')) || 1.1;
+
+    setAutoCityKey(matchedCityKey);
+    setAutoPhase(parsedBill.connectionType);
+    if (parsedBill.averageMonthlyKwh > 0) {
+      setAutoConsumptionKwh(String(parsedBill.averageMonthlyKwh));
+    }
+    setAutoTariffBrl(effectiveTariff.toFixed(2));
+    setQuickCityKey(matchedCityKey);
+    setQuickTariffBrl(effectiveTariff.toFixed(2));
+
+    setDraft((prev) => {
+      const nextClient = { ...prev.client };
+      if (parsedBill.clientName) nextClient.name = parsedBill.clientName;
+      if (parsedBill.clientDocument) nextClient.document = parsedBill.clientDocument;
+      const addrParts = [
+        parsedBill.clientAddress,
+        parsedBill.city && parsedBill.state
+          ? `${parsedBill.city}/${parsedBill.state}`
+          : parsedBill.city,
+        parsedBill.consumerUnitCode ? `UC ${parsedBill.consumerUnitCode}` : '',
+      ].filter(Boolean);
+      if (addrParts.length > 0) nextClient.address = addrParts.join(' • ');
+
+      const sheetKwp = prev.costSheet ? kwpFromSheet(prev.costSheet) : 0;
+      const targetDc = sheetKwp > 0 ? sheetKwp : prev.solarAttachment?.dcPowerKwp ?? 0;
+      const sheetAc = prev.costSheet
+        ? prev.costSheet.electrical.inverters.reduce(
+            (s, i) =>
+              s + Math.max(0, Number(i.acPowerKw) || 0) * Math.max(1, Math.round(i.quantity || 1)),
+            0
+          )
+        : 0;
+      const targetAc = sheetAc > 0 ? sheetAc : prev.solarAttachment?.acPowerKw ?? targetDc;
+
+      let nextSolarAttachment = prev.solarAttachment;
+      let nextOptions = prev.options;
+
+      if (targetDc > 0 && prev.category === 'solar_bess') {
+        const orientation = prev.solarAttachment?.orientation || autoOrientation;
+        const tiltDegrees =
+          prev.solarAttachment?.tiltDegrees ?? (Number(autoTiltDegrees.replace(',', '.')) || 15);
+        const prPercent = prev.solarAttachment?.prPercent ?? 79;
+        const est = calculateSolarEstimate({
+          dcPowerKwp: targetDc,
+          acPowerKw: targetAc,
+          hsp: cityMeta.hsp,
+          prPercent,
+          tariffBrl: effectiveTariff,
+          cityKey: matchedCityKey,
+          orientation,
+          tiltDegrees,
+        });
+        if (est.isValid) {
+          nextOptions = { ...prev.options, includeSolarAttachment: true };
+          nextSolarAttachment = {
+            simulationId: prev.solarAttachment?.simulationId || `bill-sync-${Date.now()}`,
+            projectName: nextClient.name.trim()
+              ? `${prev.proposalNumber} — ${nextClient.name.trim()}`
+              : prev.solarAttachment?.projectName || `UFV ${targetDc.toFixed(2)} kWp`,
+            cityKey: matchedCityKey,
+            cityLabel: cityMeta.label,
+            hsp: cityMeta.hsp,
+            orientation,
+            tiltDegrees,
+            dataSourceLabel: est.dataSourceLabel,
+            dcPowerKwp: targetDc,
+            acPowerKw: targetAc,
+            modulePowerWp:
+              prev.costSheet?.kit.moduleWp && prev.costSheet.kit.moduleWp > 0
+                ? prev.costSheet.kit.moduleWp
+                : prev.solarAttachment?.modulePowerWp ?? null,
+            moduleQuantity:
+              prev.costSheet?.kit.moduleQuantity && prev.costSheet.kit.moduleQuantity > 0
+                ? prev.costSheet.kit.moduleQuantity
+                : prev.solarAttachment?.moduleQuantity ?? null,
+            inverterUnitKw: prev.solarAttachment?.inverterUnitKw ?? null,
+            inverterQuantity: prev.solarAttachment?.inverterQuantity ?? null,
+            prPercent,
+            tariffBrl: effectiveTariff,
+            dailyKwh: est.dailyKwh,
+            monthlyKwh: est.monthlyKwh,
+            annualKwh: est.annualKwh,
+            monthlySavingsBrl: est.monthlySavingsBrl,
+            annualSavingsBrl: est.annualSavingsBrl,
+            regulatoryClass: est.regulatoryClass,
+          };
+        }
+      }
+
+      return {
+        ...prev,
+        client: nextClient,
+        execution: {
+          ...prev.execution,
+          siteLocation: nextClient.address.trim() || prev.execution.siteLocation,
+        },
+        options: nextOptions,
+        solarAttachment: nextSolarAttachment,
+      };
+    });
+
+    setToast({
+      type: 'ok',
+      text: `Dados do cliente, cidade (${cityMeta.label}) e tarifa (${formatCurrencyBrl(effectiveTariff)}/kWh) aplicados mantendo 100% do orçamento da Etapa 0.`,
+    });
+  };
+
+  const requestApplyAutoBudget = (applyBillClientFields: boolean) => {
+    const existingTotal = computeProposalTotals(draft).totalBrl;
+    const hasExistingBudget = Boolean(draft.costSheet) || existingTotal > 0;
+    if (hasExistingBudget) {
+      setConfirmReplaceWithBill(applyBillClientFields);
+      return;
+    }
+    void handleApplyAutoBudgetAndClient(applyBillClientFields);
+  };
+
   const handleApplyAutoBudgetAndClient = async (applyBillClientFields: boolean) => {
     if (!autoBudgetPreview.isValid) {
       setToast({
@@ -1133,6 +1338,10 @@ export function CommercialProposalModule() {
       ...baseSolar,
       id: prev.id,
       proposalNumber: prev.id ? prev.proposalNumber : baseSolar.proposalNumber,
+      issuerCompanyId: prev.issuerCompanyId,
+      issuerSnapshot: prev.issuerSnapshot,
+      clientUserId: prev.clientUserId,
+      costSheet: prev.costSheet,
       issueDate: prev.issueDate || baseSolar.issueDate,
       validUntil: prev.validUntil || baseSolar.validUntil,
       status: prev.id ? prev.status : 'orcamento_feito',
@@ -1150,7 +1359,7 @@ export function CommercialProposalModule() {
       options: {
         ...baseSolar.options,
         includeSolarAttachment: true,
-        coverTheme: 'solar-telhado',
+        coverTheme: prev.category === 'solar_bess' ? prev.options.coverTheme : 'solar-telhado',
       },
       solarAttachment: attachment,
     }));
@@ -1239,7 +1448,7 @@ export function CommercialProposalModule() {
       return;
     }
 
-    setDraft(mergeDraftPayload(item));
+    setDraft({ ...mergeDraftPayload(item), costSheet: draftToSave.costSheet ?? null });
     setToast({
       type: 'ok',
       text: `Proposta ${item.proposal_number} salva no quadro (${getStageLabel(item.status, stages)}).`,
@@ -1339,21 +1548,51 @@ export function CommercialProposalModule() {
     const isSolarCategory = targetDraft.category === 'solar_bess';
     const targetTotals = computeProposalTotals(targetDraft);
 
+    if (!targetDraft.client.name.trim()) {
+      setToast({
+        type: 'err',
+        text: 'Preencha o Nome do Cliente (Etapa 1) antes de gerar o PDF da proposta.',
+      });
+      if (viewMode === 'editor') setEditorStep(1);
+      return;
+    }
+
+    if (!targetDraft.title.trim()) {
+      setToast({
+        type: 'err',
+        text: 'Informe o Título / Objeto da proposta (Etapa 1) ou selecione um Modelo Pronto antes de gerar o PDF.',
+      });
+      if (viewMode === 'editor') setEditorStep(1);
+      return;
+    }
+
+    const hasScopeContent = targetDraft.scopeItems.some((it) => it.description.trim().length > 0);
+    if (!hasScopeContent) {
+      setToast({
+        type: 'err',
+        text: 'Adicione pelo menos um item no Escopo (Etapa 2) ou aplique a Etapa 0 antes de gerar o PDF.',
+      });
+      if (viewMode === 'editor') setEditorStep(2);
+      return;
+    }
+
+    if (targetTotals.totalBrl <= 0) {
+      setToast({
+        type: 'err',
+        text: isSolarCategory
+          ? 'Informe o Valor de Investimento (Etapa 3) maior que zero para gerar a Estimativa de Payback obrigatória nas propostas solares.'
+          : 'Informe um Valor de Investimento maior que R$ 0,00 (Etapa 3 ou Etapa 0 → Aplicar na proposta) antes de gerar o PDF.',
+      });
+      if (viewMode === 'editor') setEditorStep(3);
+      return;
+    }
+
     if (isSolarCategory && !targetDraft.solarAttachment) {
       setToast({
         type: 'err',
         text: 'Propostas de Energia Solar FV/BESS exigem o Anexo Técnico de Geração (Etapa 5) antes de gerar o PDF.',
       });
       if (viewMode === 'editor') setEditorStep(5);
-      return;
-    }
-
-    if (isSolarCategory && targetTotals.totalBrl <= 0) {
-      setToast({
-        type: 'err',
-        text: 'Informe o Valor de Investimento (Etapa 3) maior que zero para gerar a Estimativa de Payback obrigatória nas propostas solares.',
-      });
-      if (viewMode === 'editor') setEditorStep(3);
       return;
     }
 
@@ -1412,6 +1651,10 @@ export function CommercialProposalModule() {
     setDraft(mergeDraftPayload(item));
     setEditorStep(1);
     setViewMode('editor');
+    void loadProposalCostSheet(item.id).then(({ sheet }) => {
+      if (!sheet) return;
+      setDraft((prev) => (prev.id === item.id ? { ...prev, costSheet: sheet } : prev));
+    });
     setToast({
       type: 'ok',
       text: `Cópia ${item.proposal_number} criada e aberta para edição.`,
@@ -1874,10 +2117,10 @@ export function CommercialProposalModule() {
               </div>
             </div>
 
-            {/* Stepper Horizontal em 5 Etapas */}
+            {/* Stepper Horizontal em 6 Etapas (0 Interna + 1 a 5 Cliente) */}
             <nav
               aria-label="Etapas do editor"
-              className="mt-4 grid grid-cols-2 gap-2 border-t border-slate-100 pt-4 sm:grid-cols-5"
+              className="mt-4 grid grid-cols-2 gap-2 border-t border-slate-100 pt-4 sm:grid-cols-3 lg:grid-cols-6"
             >
               {EDITOR_STEPS.map((st) => {
                 const active = editorStep === st.step;
@@ -1889,15 +2132,28 @@ export function CommercialProposalModule() {
                     className={`rounded-xl border px-3 py-2 text-left text-xs font-bold transition-all ${
                       active
                         ? 'border-walco-green-500 bg-walco-navy-900 text-white shadow-sm'
-                        : 'border-slate-200 bg-walco-surface text-walco-navy-900 hover:border-walco-navy-600/40'
+                        : st.internal
+                          ? 'border-amber-200 bg-amber-50/70 text-walco-navy-900 hover:border-amber-400'
+                          : 'border-slate-200 bg-walco-surface text-walco-navy-900 hover:border-walco-navy-600/40'
                     }`}
                   >
-                    <div
-                      className={`text-[10px] font-bold uppercase ${
-                        active ? 'text-walco-green-400' : 'text-slate-400'
-                      }`}
-                    >
-                      Etapa 0{st.step}
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className={`text-[10px] font-bold uppercase ${
+                          active ? 'text-walco-green-400' : 'text-slate-400'
+                        }`}
+                      >
+                        Etapa 0{st.step}
+                      </span>
+                      {st.internal && (
+                        <span
+                          className={`rounded px-1 py-0.2 text-[9px] font-extrabold uppercase ${
+                            active ? 'bg-amber-400 text-walco-navy-950' : 'bg-amber-200 text-amber-900'
+                          }`}
+                        >
+                          Interno
+                        </span>
+                      )}
                     </div>
                     <div className="truncate">{st.short}</div>
                   </button>
@@ -1935,7 +2191,21 @@ export function CommercialProposalModule() {
 
           {/* Grid Editor (8 cols) + Prévia Executiva (4 cols) */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <div className="space-y-6 lg:col-span-8">
+            <div key={editorSessionKey} className="space-y-6 lg:col-span-8">
+              {/* ================= ETAPA 1: CLIENTE & CAPA ================= */}
+              {/* ================= ETAPA 0: ENGENHARIA DE CUSTOS (INTERNO) ================= */}
+              {editorStep === 0 && profile && (
+                <CostEngineeringPanel
+                  key={editorSessionKey}
+                  draft={draft}
+                  setDraft={setDraft}
+                  profileId={profile.id}
+                  canEdit={canEdit}
+                  brandName={activeIssuerSnapshot.brandName}
+                  onToast={setToast}
+                />
+              )}
+
               {/* ================= ETAPA 1: CLIENTE & CAPA ================= */}
               {editorStep === 1 && (
                 <>
@@ -2116,12 +2386,27 @@ export function CommercialProposalModule() {
                               </div>
                               <button
                                 type="button"
-                                disabled={applyingAutoBudget || !autoBudgetPreview.isValid}
-                                onClick={() => void handleApplyAutoBudgetAndClient(true)}
+                                onClick={handleApplyBillClientAndTariffOnly}
                                 className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-walco-green-500 px-3 py-2 text-xs font-bold text-walco-navy-950 hover:bg-walco-green-400"
                               >
-                                <Sparkles className="h-3.5 w-3.5" />
-                                <span>Preencher Cliente + Aplicar Orçamento</span>
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                <span>
+                                  {draft.costSheet
+                                    ? 'Usar Somente Cliente & Tarifa (Manter Orçamento Etapa 0)'
+                                    : 'Usar Somente Dados do Cliente & Tarifa'}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={applyingAutoBudget || !autoBudgetPreview.isValid}
+                                onClick={() => requestApplyAutoBudget(true)}
+                                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-bold text-walco-navy-900 hover:bg-walco-surface disabled:opacity-50"
+                              >
+                                <Sparkles className="h-3 w-3 text-walco-navy-700" />
+                                <span>
+                                  Substituir pelo Dimensionamento da Fatura (
+                                  {autoBudgetPreview.dcPowerKwp.toFixed(2).replace('.', ',')} kWp)
+                                </span>
                               </button>
                             </div>
                           )}
@@ -2268,7 +2553,7 @@ export function CommercialProposalModule() {
                               <button
                                 type="button"
                                 disabled={applyingAutoBudget}
-                                onClick={() => void handleApplyAutoBudgetAndClient(Boolean(parsedBill))}
+                                onClick={() => requestApplyAutoBudget(Boolean(parsedBill))}
                                 className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-walco-navy-900 px-4 py-2 text-xs font-bold text-white hover:bg-walco-navy-800"
                               >
                                 <Sparkles className="h-3.5 w-3.5 text-walco-green-400" />
@@ -3829,8 +4114,8 @@ export function CommercialProposalModule() {
               <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3.5 shadow-xs">
                 <button
                   type="button"
-                  disabled={editorStep === 1}
-                  onClick={() => setEditorStep((s) => Math.max(1, s - 1) as EditorStep)}
+                  disabled={editorStep === 0}
+                  onClick={() => setEditorStep((s) => Math.max(0, s - 1) as EditorStep)}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-bold text-walco-navy-900 hover:bg-walco-surface disabled:opacity-40"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
@@ -3838,7 +4123,7 @@ export function CommercialProposalModule() {
                 </button>
 
                 <span className="text-xs font-semibold text-slate-400">
-                  Etapa {editorStep} de 5
+                  {editorStep === 0 ? 'Etapa 0 (Interno) de 5' : `Etapa ${editorStep} de 5`}
                 </span>
 
                 {editorStep < 5 ? (
@@ -3929,6 +4214,34 @@ export function CommercialProposalModule() {
                     </p>
                   )}
                 </div>
+
+                {draft.costSheet &&
+                  (() => {
+                    const costGrand = computeCostSheetTotals(draft.costSheet).grandTotal;
+                    if (Math.abs(costGrand - totals.totalBrl) < 0.01) return null;
+                    return (
+                      <div className="rounded-xl border border-amber-400/50 bg-amber-500/15 p-3 text-[11px] text-amber-200">
+                        <div className="flex items-start gap-1.5 font-bold text-amber-300">
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                          <span>Etapa 0 não aplicada nesta proposta</span>
+                        </div>
+                        <p className="mt-1 leading-snug">
+                          Total da Etapa 0:{' '}
+                          <strong className="text-white">{formatCurrencyBrl(costGrand)}</strong>{' '}
+                          (atual na proposta: {formatCurrencyBrl(totals.totalBrl)}).
+                        </p>
+                        {editorStep !== 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setEditorStep(0)}
+                            className="mt-2 w-full rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-bold text-walco-navy-950 hover:bg-amber-300"
+                          >
+                            Ir para Etapa 0 e Sincronizar
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                 <div className="space-y-1.5 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-[11px] text-slate-300">
                   <div className="font-bold text-white">Estrutura do PDF selecionado:</div>
@@ -4029,6 +4342,21 @@ export function CommercialProposalModule() {
           onUpdateMeta={handleUpdateCardMeta}
         />
       )}
+
+      <ConfirmDialogModal
+        open={confirmReplaceWithBill !== null}
+        title="Substituir orçamento existente pelo cálculo da fatura?"
+        description="Esta proposta já possui orçamento/valores preenchidos. Substituir irá sobrescrever o Escopo (Etapa 2), o Investimento (Etapa 3) e o Anexo de Geração Solar com o dimensionamento automático da fatura. Se quiser manter o orçamento da Etapa 0, clique em Cancelar e use 'Usar Somente Cliente & Tarifa'."
+        highlightText={`Novo dimensionamento estimado pela fatura: ${autoBudgetPreview.dcPowerKwp.toFixed(2).replace('.', ',')} kWp • ${formatCurrencyBrl(autoBudgetPreview.totalBrl)}`}
+        confirmLabel="Substituir Orçamento"
+        variant="warning"
+        onConfirm={() => {
+          const withClient = Boolean(confirmReplaceWithBill);
+          setConfirmReplaceWithBill(null);
+          void handleApplyAutoBudgetAndClient(withClient);
+        }}
+        onCancel={() => setConfirmReplaceWithBill(null)}
+      />
 
       <ConfirmDialogModal
         open={Boolean(proposalToDelete)}

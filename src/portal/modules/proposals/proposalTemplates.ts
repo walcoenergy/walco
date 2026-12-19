@@ -210,6 +210,13 @@ export const COVER_THEME_OPTIONS: CoverThemeOption[] = [
     imagePath: '/images/cover-solar-usina.jpg',
   },
   {
+    key: 'solar-residencial',
+    category: 'solar_bess',
+    label: 'Usina Solar Residencial',
+    description: 'Sistema fotovoltaico em telhado residencial',
+    imagePath: '/images/cover-solar-residencial.jpg',
+  },
+  {
     key: 'solar-telhado',
     category: 'solar_bess',
     label: 'Usina Solar em Cobertura',

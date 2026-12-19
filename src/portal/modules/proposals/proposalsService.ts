@@ -1,4 +1,5 @@
 import { supabase } from '../../lib/supabase';
+import { loadProposalCostSheet, upsertProposalCostSheet } from './costEngineering/costSheetService';
 import {
   addDaysIso,
   computeProposalTotals,
@@ -103,6 +104,7 @@ function mergeDraftPayload(record: SavedCommercialProposal): ProposalDraft {
       ? raw.investmentItems
       : base.investmentItems,
     solarAttachment: raw.solarAttachment ?? null,
+    costSheet: null, // Isolado de payload — carregado via loadProposalCostSheet
   };
 }
 
@@ -344,8 +346,10 @@ export async function createQuickProposalCard(input: {
   const { proposalNumber: allocatedNumber } = await allocateProposalNumber(input.issuer?.id ?? null);
   const finalProposalNumber = allocatedNumber || base.proposalNumber;
   const draftTitle = `${PROPOSAL_CATEGORY_LABELS[input.category]} — ${input.clientName.trim()}`;
+  const { costSheet: _ignoredCostSheet, ...baseWithoutCostSheet } = base;
+  void _ignoredCostSheet;
   const cleanPayload: ProposalDraft = {
-    ...base,
+    ...baseWithoutCostSheet,
     id: undefined,
     proposalNumber: finalProposalNumber,
     status: input.stageSlug,
@@ -414,8 +418,10 @@ export async function saveCommercialProposal(
 
   const totals = computeProposalTotals(draft);
   const normalizedStatus = normalizeProposalStageSlug(draft.status);
+  // NUNCA persistir costSheet dentro de commercial_proposals.payload (visível ao cliente via RLS)
+  const { costSheet, ...draftWithoutCostSheet } = draft;
   const cleanPayload: ProposalDraft = {
-    ...draft,
+    ...draftWithoutCostSheet,
     status: normalizedStatus,
     id: undefined,
   };
@@ -481,7 +487,14 @@ export async function saveCommercialProposal(
     if (error) {
       return { item: null, error: error.message };
     }
-    return { item: normalizeRecord(data), error: null };
+    const saved = normalizeRecord(data);
+    if (costSheet) {
+      const { error: sheetErr } = await upsertProposalCostSheet(saved.id, costSheet, userId);
+      if (sheetErr) {
+        return { item: saved, error: `Proposta salva, mas falhou ao salvar planilha de custos: ${sheetErr}` };
+      }
+    }
+    return { item: saved, error: null };
   }
 
   const { data, error } = await supabase
@@ -494,7 +507,14 @@ export async function saveCommercialProposal(
     return { item: null, error: error.message };
   }
 
-  return { item: normalizeRecord(data), error: null };
+  const saved = normalizeRecord(data);
+  if (costSheet) {
+    const { error: sheetErr } = await upsertProposalCostSheet(saved.id, costSheet, userId);
+    if (sheetErr) {
+      return { item: saved, error: `Proposta salva, mas falhou ao salvar planilha de custos: ${sheetErr}` };
+    }
+  }
+  return { item: saved, error: null };
 }
 
 export async function updateProposalCardMeta(
@@ -531,6 +551,7 @@ export async function duplicateCommercialProposal(
   record: SavedCommercialProposal
 ): Promise<{ item: SavedCommercialProposal | null; error: string | null }> {
   const baseDraft = mergeDraftPayload(record);
+  const { sheet: sourceSheet } = await loadProposalCostSheet(record.id);
   const issueDate = todayIso();
   const { proposalNumber: nextNumber, error: allocErr } = await allocateProposalNumber(
     record.issuer_company_id ?? baseDraft.issuerCompanyId ?? null
@@ -550,6 +571,7 @@ export async function duplicateCommercialProposal(
     lossReason: null,
     issueDate,
     validUntil: addDaysIso(issueDate, DEFAULT_PROPOSAL_VALIDITY_DAYS),
+    costSheet: sourceSheet,
   };
 
   return saveCommercialProposal(userId, duplicatedDraft);

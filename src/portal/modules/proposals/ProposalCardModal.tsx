@@ -6,6 +6,7 @@ import {
   Download,
   ExternalLink,
   FileEdit,
+  FileText,
   Loader2,
   Mail,
   MapPin,
@@ -17,6 +18,12 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import {
+  getDocumentSignedUrl,
+  listProposalDocuments,
+  PROPOSAL_DOC_TYPE_LABELS,
+} from './costEngineering/proposalDocumentsService';
+import type { ProposalDocumentRecord } from './costEngineering/costTypes';
 import {
   formatCurrencyBrl,
   formatIsoDateBr,
@@ -100,10 +107,25 @@ export function ProposalCardModal({
   const [newNoteText, setNewNoteText] = useState('');
   const [lossReasonDraft, setLossReasonDraft] = useState(record.loss_reason ?? '');
   const [savingField, setSavingField] = useState(false);
+  const [docs, setDocs] = useState<ProposalDocumentRecord[]>([]);
 
   useEffect(() => {
     setLossReasonDraft(record.loss_reason ?? '');
   }, [record.id, record.loss_reason]);
+
+  useEffect(() => {
+    if (readOnlyClient || !canEdit) {
+      setDocs([]);
+      return;
+    }
+    let active = true;
+    void listProposalDocuments(record.id).then(({ data }) => {
+      if (active) setDocs(data);
+    });
+    return () => {
+      active = false;
+    };
+  }, [record.id, readOnlyClient, canEdit]);
 
   const activeStage = stages.find((s) => s.slug === record.status);
   const doneCount = record.checklist.filter((c) => c.done).length;
@@ -554,6 +576,43 @@ export function ProposalCardModal({
                 </button>
               )}
             </div>
+
+            {!readOnlyClient && canEdit && docs.length > 0 && (
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2">
+                <div className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-walco-navy-900 uppercase">
+                  <FileText className="h-3.5 w-3.5 text-walco-green-600" />
+                  <span>Documentos ({docs.length})</span>
+                </div>
+                <div className="max-h-40 space-y-1.5 overflow-y-auto">
+                  {docs.map((doc) => (
+                    <div
+                      key={doc.id}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-walco-surface px-2.5 py-1.5 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold text-walco-navy-900">
+                          {doc.file_name}
+                        </div>
+                        <div className="text-[9px] text-slate-500">
+                          {PROPOSAL_DOC_TYPE_LABELS[doc.doc_type]}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void getDocumentSignedUrl(doc.storage_path).then(({ url }) => {
+                            if (url) window.open(url, '_blank', 'noopener,noreferrer');
+                          });
+                        }}
+                        className="shrink-0 font-bold text-walco-navy-800 hover:text-walco-green-700"
+                      >
+                        Abrir
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

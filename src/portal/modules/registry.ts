@@ -1,4 +1,5 @@
 import type { PortalModuleDefinition } from '../types/auth';
+import { CatalogPricingModule } from './catalog/CatalogPricingModule';
 import { CommercialProposalModule } from './proposals/CommercialProposalModule';
 import { SolarCalculatorModule } from './solar-calculator/SolarCalculatorModule';
 
@@ -39,6 +40,18 @@ export const PORTAL_MODULES: PortalModuleDefinition[] = [
     requiresExplicitGrant: true,
     routeHash: '#/modulo/propostas',
     component: CommercialProposalModule,
+  },
+  {
+    slug: 'catalogo',
+    title: 'Catálogo & Preços',
+    shortTitle: 'Catálogo',
+    description:
+      'Insumos elétricos, mão de obra, rateios, BDI e impostos padrão usados na composição de custos das propostas.',
+    icon: 'wrench',
+    allowedRoles: ['admin', 'operador'],
+    requiresExplicitGrant: true,
+    routeHash: '#/modulo/catalogo',
+    component: CatalogPricingModule,
   },
   {
     slug: 'usuarios',
