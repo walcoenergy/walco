@@ -43,6 +43,8 @@ import {
   switchKitPricingMode,
 } from './costMath';
 import type {
+  CableInstallMethod,
+  CableInsulationType,
   CatalogItem,
   CircuitSizingSummary,
   ClientPresentationMode,
@@ -52,12 +54,16 @@ import type {
   CostLine,
   GridType,
   KitPricingMode,
+  NeutralSizingMode,
   ProposalCostSheet,
 } from './costTypes';
 import {
   buildElectricalInsumos,
+  CABLE_INSULATION_LABELS,
   CONDUIT_MATERIAL_LABELS,
   GRID_INFO,
+  INSTALL_METHOD_LABELS,
+  NEUTRAL_MODE_LABELS,
 } from './electricalSizing';
 import { ProposalDocumentsPanel } from './ProposalDocumentsPanel';
 import { uploadProposalDocument } from './proposalDocumentsService';
@@ -1361,6 +1367,114 @@ export function CostEngineeringPanel({
           Estimativa padrão 15–20 m; ajuste se houver indícios de maior distância.
         </p>
 
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+              Isolação do Cabo CA
+            </label>
+            <select
+              value={sheet.electrical.cableInsulation ?? 'hepr_90'}
+              disabled={!canEdit}
+              onChange={(e) =>
+                updateSheet((p) => ({
+                  ...p,
+                  electrical: {
+                    ...p.electrical,
+                    cableInsulation: e.target.value as CableInsulationType,
+                  },
+                }))
+              }
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+            >
+              {(
+                Object.entries(CABLE_INSULATION_LABELS) as Array<[CableInsulationType, string]>
+              ).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+              Método NBR 5410
+            </label>
+            <select
+              value={sheet.electrical.installMethod ?? 'B1'}
+              disabled={!canEdit}
+              onChange={(e) =>
+                updateSheet((p) => ({
+                  ...p,
+                  electrical: {
+                    ...p.electrical,
+                    installMethod: e.target.value as CableInstallMethod,
+                  },
+                }))
+              }
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+            >
+              {(
+                Object.entries(INSTALL_METHOD_LABELS) as Array<[CableInstallMethod, string]>
+              ).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+              Neutro Trifásico
+            </label>
+            <select
+              value={sheet.electrical.neutralMode ?? 'auto_nbr'}
+              disabled={!canEdit}
+              onChange={(e) =>
+                updateSheet((p) => ({
+                  ...p,
+                  electrical: {
+                    ...p.electrical,
+                    neutralMode: e.target.value as NeutralSizingMode,
+                  },
+                }))
+              }
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+            >
+              {(
+                Object.entries(NEUTRAL_MODE_LABELS) as Array<[NeutralSizingMode, string]>
+              ).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[10px] font-bold text-walco-navy-900 uppercase">
+              Limite Cabo Único (Paralelo)
+            </label>
+            <select
+              value={String(sheet.electrical.maxSingleCableMm2 ?? 95)}
+              disabled={!canEdit}
+              onChange={(e) =>
+                updateSheet((p) => ({
+                  ...p,
+                  electrical: {
+                    ...p.electrical,
+                    maxSingleCableMm2: Number(e.target.value) || 95,
+                  },
+                }))
+              }
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+            >
+              <option value="70">70 mm² (paralelo acima)</option>
+              <option value="95">95 mm² (paralelo acima — padrão)</option>
+              <option value="120">120 mm² (paralelo acima)</option>
+              <option value="240">240 mm² (sem paralelo)</option>
+            </select>
+          </div>
+        </div>
+
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div>
             <label className="block text-[10px] font-bold text-slate-600 uppercase">
@@ -1711,12 +1825,29 @@ export function CostEngineeringPanel({
                     Disj.: <strong>{sum.breakerPoles}P {sum.breakerA} A</strong>
                   </span>
                   <span>
-                    Cabo: <strong>{String(sum.phaseMm2).replace('.', ',')} mm²</strong> (PE{' '}
-                    {String(sum.peMm2).replace('.', ',')} mm²)
+                    Cabo:{' '}
+                    <strong>
+                      {sum.parallelPerPhase && sum.parallelPerPhase > 1
+                        ? `${sum.parallelPerPhase}× ${String(sum.phaseMm2).replace('.', ',')} mm²/fase`
+                        : `${String(sum.phaseMm2).replace('.', ',')} mm²`}
+                    </strong>{' '}
+                    (
+                    {sum.neutralMm2 && sum.neutralMm2 > 0
+                      ? `N ${String(sum.neutralMm2).replace('.', ',')} mm² • `
+                      : ''}
+                    PE {String(sum.peMm2).replace('.', ',')} mm²)
                   </span>
                   <span>ΔV: {sum.voltageDropPct.toFixed(2).replace('.', ',')}%</span>
                   <span>
-                    Eletrod.: <strong>{sum.conduitRuns}x {sum.conduitSize}</strong>
+                    {sum.conduitSize === 'Eletrocalha' ? (
+                      <>
+                        Infra: <strong>Eletrocalha / Leito</strong>
+                      </>
+                    ) : (
+                      <>
+                        Eletrod.: <strong>{sum.conduitRuns}× {sum.conduitSize}</strong>
+                      </>
+                    )}
                   </span>
                 </div>
               </div>

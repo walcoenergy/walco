@@ -2,6 +2,12 @@ export type GridType = 'mono_220' | 'bi_220' | 'tri_220' | 'tri_380';
 
 export type ConduitMaterial = 'pvc_rigido' | 'copex' | 'zincado' | 'galvanizado';
 
+export type CableInsulationType = 'hepr_90' | 'pvc_70';
+
+export type CableInstallMethod = 'B1' | 'D' | 'E_F';
+
+export type NeutralSizingMode = 'auto_nbr' | 'full' | 'none';
+
 export type CatalogCategory =
   | 'cabo_ca'
   | 'cabo_cc'
@@ -76,6 +82,10 @@ export interface CostElectricalConfig {
   inverterToQdcM: number;
   qdcToConnectionM: number;
   conduitMaterial: ConduitMaterial;
+  cableInsulation?: CableInsulationType;
+  installMethod?: CableInstallMethod;
+  neutralMode?: NeutralSizingMode;
+  maxSingleCableMm2?: number;
   includeGeneralBreaker: boolean | null; // null = auto (> 1 unidade)
   includeDcStringBox: boolean;
   voltageDropMaxPct: number;
@@ -134,6 +144,8 @@ export interface CircuitSizingSummary {
   breakerA: number;
   breakerPoles: number;
   phaseMm2: number;
+  parallelPerPhase?: number;
+  neutralMm2?: number;
   peMm2: number;
   voltageDropPct: number;
   conduitSize: string;
