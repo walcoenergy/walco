@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
+  Clock,
   Eye,
   EyeOff,
   KeyRound,
@@ -16,7 +17,15 @@ import { COMPANY_CONFIG } from '../../config/company';
 import { useAuth } from '../context/AuthContext';
 
 export function LoginPage() {
-  const { configured, signIn, requestPasswordReset, authError, clearAuthError } = useAuth();
+  const {
+    configured,
+    signIn,
+    requestPasswordReset,
+    authError,
+    authNotice,
+    clearAuthError,
+    clearAuthNotice,
+  } = useAuth();
 
   const [mode, setMode] = useState<'login' | 'forgot'>('login');
   const [email, setEmail] = useState('');
@@ -33,6 +42,7 @@ export function LoginPage() {
     setFeedbackError(null);
     setFeedbackSuccess(null);
     clearAuthError();
+    clearAuthNotice();
     setSubmitting(true);
 
     try {
@@ -139,6 +149,13 @@ export function LoginPage() {
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="space-y-4">
+                {authNotice && !activeError && (
+                  <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs font-medium text-amber-950">
+                    <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                    <span>{authNotice}</span>
+                  </div>
+                )}
+
                 {activeError && (
                   <div className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs font-medium text-rose-900">
                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />

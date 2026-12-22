@@ -8,6 +8,14 @@ import {
   type ReactNode,
 } from 'react';
 import type { Session } from '@supabase/supabase-js';
+import {
+  IDLE_LAST_ACTIVITY_KEY,
+  IDLE_LOGOUT_MESSAGE,
+  IDLE_LOGOUT_REASON_KEY,
+  IDLE_TIMEOUT_MS,
+  clearStoredActivity,
+  writeStoredActivity,
+} from '../hooks/useIdleAutoLogout';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { PORTAL_MODULES } from '../modules/registry';
 import type {
@@ -27,9 +35,11 @@ interface AuthContextValue {
   permissions: Record<string, ModulePermission>;
   needsPasswordReset: boolean;
   authError: string | null;
+  authNotice: string | null;
   clearAuthError: () => void;
+  clearAuthNotice: () => void;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
-  signOut: () => Promise<void>;
+  signOut: (options?: { reason?: 'idle' | 'manual' }) => Promise<void>;
   requestPasswordReset: (email: string) => Promise<{ error: string | null }>;
   updateOwnPassword: (newPassword: string) => Promise<{ error: string | null }>;
   refreshProfile: () => Promise<void>;
@@ -52,11 +62,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [permissions, setPermissions] = useState<Record<string, ModulePermission>>({});
   const [needsPasswordReset, setNeedsPasswordReset] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      return window.localStorage.getItem(IDLE_LOGOUT_REASON_KEY) === 'idle'
+        ? IDLE_LOGOUT_MESSAGE
+        : null;
+    } catch {
+      return null;
+    }
+  });
 
   // Mantém o ID do usuário já carregado para evitar recarregar/desmontar a tela no TOKEN_REFRESHED ao trocar de aba
   const loadedUserIdRef = useRef<string | null>(null);
 
   const clearAuthError = useCallback(() => setAuthError(null), []);
+  const clearAuthNotice = useCallback(() => {
+    setAuthNotice(null);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(IDLE_LOGOUT_REASON_KEY);
+      } catch {
+        // ignora
+      }
+    }
+  }, []);
 
   const loadUserContext = useCallback(
     async (activeSession: Session | null, options?: { silent?: boolean }) => {
@@ -85,7 +115,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         if (profileErr || !profileData) {
           loadedUserIdRef.current = null;
-          await supabase.auth.signOut();
+          if (supabase) {
+            await supabase.auth.signOut();
+          }
           setSession(null);
           setProfile(null);
           setModules([]);
@@ -98,7 +130,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         if (!profileData.is_active) {
           loadedUserIdRef.current = null;
-          await supabase.auth.signOut();
+          if (supabase) {
+            await supabase.auth.signOut();
+          }
           setSession(null);
           setProfile(null);
           setModules([]);
@@ -152,8 +186,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     let mounted = true;
 
-    void supabase.auth.getSession().then(({ data }) => {
+    void supabase.auth.getSession().then(async ({ data }) => {
       if (!mounted) return;
+      if (data.session) {
+        let expiredByIdle = false;
+        try {
+          const rawLast = window.localStorage.getItem(IDLE_LAST_ACTIVITY_KEY);
+          if (rawLast) {
+            const lastTs = Number(rawLast);
+            if (Number.isFinite(lastTs) && lastTs > 0 && Date.now() - lastTs >= IDLE_TIMEOUT_MS) {
+              expiredByIdle = true;
+            }
+          } else {
+            writeStoredActivity(Date.now());
+          }
+        } catch {
+          // ignora
+        }
+
+        if (expiredByIdle) {
+          loadedUserIdRef.current = null;
+          clearStoredActivity();
+          try {
+            window.localStorage.setItem(IDLE_LOGOUT_REASON_KEY, 'idle');
+          } catch {
+            // ignora
+          }
+          if (supabase) {
+            await supabase.auth.signOut();
+          }
+          if (!mounted) return;
+          setSession(null);
+          setProfile(null);
+          setModules([]);
+          setPermissions({});
+          setAuthNotice(IDLE_LOGOUT_MESSAGE);
+          setLoading(false);
+          return;
+        }
+      }
       setSession(data.session);
       void loadUserContext(data.session, { silent: false });
     });
@@ -215,6 +286,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return { error: 'Supabase não configurado.' };
     }
     setAuthError(null);
+    clearAuthNotice();
     const { error } = await supabase.auth.signInWithPassword({
       email: email.trim().toLowerCase(),
       password,
@@ -228,19 +300,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       return { error: error.message };
     }
+    writeStoredActivity(Date.now());
     return { error: null };
-  }, []);
+  }, [clearAuthNotice]);
 
-  const signOut = useCallback(async () => {
+  const signOut = useCallback(async (options?: { reason?: 'idle' | 'manual' }) => {
     if (!supabase) return;
     loadedUserIdRef.current = null;
+    clearStoredActivity();
+    if (options?.reason === 'idle') {
+      try {
+        window.localStorage.setItem(IDLE_LOGOUT_REASON_KEY, 'idle');
+      } catch {
+        // ignora
+      }
+      setAuthNotice(IDLE_LOGOUT_MESSAGE);
+    } else {
+      clearAuthNotice();
+    }
     await supabase.auth.signOut();
     setSession(null);
     setProfile(null);
     setModules([]);
     setPermissions({});
     setNeedsPasswordReset(false);
-  }, []);
+  }, [clearAuthNotice]);
 
   const requestPasswordReset = useCallback(async (email: string) => {
     if (!supabase) {
@@ -323,7 +407,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         permissions,
         needsPasswordReset,
         authError,
+        authNotice,
         clearAuthError,
+        clearAuthNotice,
         signIn,
         signOut,
         requestPasswordReset,

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, ExternalLink, Loader2, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, Clock, ExternalLink, Loader2, ShieldAlert } from 'lucide-react';
 import { COMPANY_CONFIG } from '../config/company';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { useIdleAutoLogout } from './hooks/useIdleAutoLogout';
 import { PortalLayout } from './components/PortalLayout';
 import { PORTAL_MODULES } from './modules/registry';
 import { SolarCalculatorModule } from './modules/solar-calculator/SolarCalculatorModule';
@@ -65,10 +66,50 @@ function LocalCalculatorPreviewShell() {
 }
 
 function PortalRouter() {
-  const { configured, loading, session, profile, needsPasswordReset, canAccessModule } = useAuth();
+  const {
+    configured,
+    loading,
+    session,
+    profile,
+    needsPasswordReset,
+    canAccessModule,
+    signOut,
+  } = useAuth();
   const [hash, setHash] = useState<string>(() =>
     typeof window !== 'undefined' ? normalizeHash(window.location.hash) : '#/painel'
   );
+
+  const isAuthenticated = Boolean(session && profile);
+  const { showWarning, remainingSeconds, keepAlive } = useIdleAutoLogout({
+    enabled: isAuthenticated,
+    onTimeout: () => {
+      void signOut({ reason: 'idle' });
+    },
+  });
+
+  const idleWarningBanner =
+    isAuthenticated && showWarning ? (
+      <div
+        role="alert"
+        className="fixed right-4 bottom-4 z-50 flex max-w-sm items-center gap-3 rounded-2xl border border-amber-400/60 bg-walco-navy-950 px-4 py-3 text-xs text-white shadow-2xl"
+      >
+        <Clock className="h-5 w-5 shrink-0 text-amber-400" />
+        <div className="min-w-0 flex-1">
+          <div className="font-bold text-white">Sessão inativa</div>
+          <div className="text-[11px] text-slate-300">
+            Desconexão automática em{' '}
+            <strong className="text-amber-300">{remainingSeconds}s</strong>.
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={keepAlive}
+          className="shrink-0 rounded-lg bg-walco-green-500 px-3 py-1.5 text-[11px] font-bold text-walco-navy-950 hover:bg-walco-green-400"
+        >
+          Continuar
+        </button>
+      </div>
+    ) : null;
 
   useEffect(() => {
     const onHashChange = () => {
@@ -99,7 +140,12 @@ function PortalRouter() {
   }
 
   if (needsPasswordReset || hash.startsWith('#/redefinir-senha')) {
-    return <ResetPasswordPage />;
+    return (
+      <>
+        <ResetPasswordPage />
+        {idleWarningBanner}
+      </>
+    );
   }
 
   if (hash === '#/login') {
@@ -109,66 +155,78 @@ function PortalRouter() {
 
   if (hash.startsWith('#/usuarios')) {
     return (
-      <PortalLayout
-        currentHash={hash}
-        pageTitle="Usuários & Permissões"
-        pageSubtitle="Gestão controlada de contas, papéis e acessos aos módulos."
-      >
-        <UsersAdminPage />
-      </PortalLayout>
+      <>
+        <PortalLayout
+          currentHash={hash}
+          pageTitle="Usuários & Permissões"
+          pageSubtitle="Gestão controlada de contas, papéis e acessos aos módulos."
+        >
+          <UsersAdminPage />
+        </PortalLayout>
+        {idleWarningBanner}
+      </>
     );
   }
 
   if (hash.startsWith('#/empresas')) {
     if (profile.role !== 'admin') {
       return (
-        <PortalLayout
-          currentHash={hash}
-          pageTitle="Módulo Indisponível"
-          pageSubtitle="Verifique com o administrador da Walco as permissões da sua conta."
-        >
-          <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-            <ShieldAlert className="mx-auto h-10 w-10 text-amber-500" />
-            <h2 className="mt-3 text-lg font-bold text-walco-navy-900">
-              Você não possui acesso a este módulo
-            </h2>
-            <p className="mt-1 text-sm text-walco-graphite-600">
-              Retorne ao painel principal para visualizar os recursos liberados para seu perfil.
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                window.location.hash = '#/painel';
-              }}
-              className="mt-5 rounded-lg bg-walco-navy-900 px-5 py-2.5 text-xs font-bold text-white hover:bg-walco-navy-800"
-            >
-              Ir para Visão Geral
-            </button>
-          </div>
-        </PortalLayout>
+        <>
+          <PortalLayout
+            currentHash={hash}
+            pageTitle="Módulo Indisponível"
+            pageSubtitle="Verifique com o administrador da Walco as permissões da sua conta."
+          >
+            <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+              <ShieldAlert className="mx-auto h-10 w-10 text-amber-500" />
+              <h2 className="mt-3 text-lg font-bold text-walco-navy-900">
+                Você não possui acesso a este módulo
+              </h2>
+              <p className="mt-1 text-sm text-walco-graphite-600">
+                Retorne ao painel principal para visualizar os recursos liberados para seu perfil.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.hash = '#/painel';
+                }}
+                className="mt-5 rounded-lg bg-walco-navy-900 px-5 py-2.5 text-xs font-bold text-white hover:bg-walco-navy-800"
+              >
+                Ir para Visão Geral
+              </button>
+            </div>
+          </PortalLayout>
+          {idleWarningBanner}
+        </>
       );
     }
 
     return (
-      <PortalLayout
-        currentHash={hash}
-        pageTitle="Empresas Emissoras"
-        pageSubtitle="Identidade visual e dados das empresas que emitem propostas e relatórios."
-      >
-        <IssuerCompaniesAdminPage />
-      </PortalLayout>
+      <>
+        <PortalLayout
+          currentHash={hash}
+          pageTitle="Empresas Emissoras"
+          pageSubtitle="Identidade visual e dados das empresas que emitem propostas e relatórios."
+        >
+          <IssuerCompaniesAdminPage />
+        </PortalLayout>
+        {idleWarningBanner}
+      </>
     );
   }
 
   if (hash.startsWith('#/perfil')) {
     return (
-      <PortalLayout
-        currentHash={hash}
-        pageTitle="Meu Perfil & Segurança"
-        pageSubtitle="Atualize seus dados pessoais, senha e confira módulos liberados."
-      >
-        <ProfilePage />
-      </PortalLayout>
+      <>
+        <PortalLayout
+          currentHash={hash}
+          pageTitle="Meu Perfil & Segurança"
+          pageSubtitle="Atualize seus dados pessoais, senha e confira módulos liberados."
+        >
+          <ProfilePage />
+        </PortalLayout>
+        {idleWarningBanner}
+      </>
     );
   }
 
@@ -180,53 +238,62 @@ function PortalRouter() {
 
     if (!modDef || !canAccessModule(modDef.slug, 'view') || !hasContent) {
       return (
-        <PortalLayout
-          currentHash={hash}
-          pageTitle="Módulo Indisponível"
-          pageSubtitle="Verifique com o administrador da Walco as permissões da sua conta."
-        >
-          <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-            <ShieldAlert className="mx-auto h-10 w-10 text-amber-500" />
-            <h2 className="mt-3 text-lg font-bold text-walco-navy-900">
-              Você não possui acesso a este módulo
-            </h2>
-            <p className="mt-1 text-sm text-walco-graphite-600">
-              Retorne ao painel principal para visualizar os recursos liberados para seu perfil.
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                window.location.hash = '#/painel';
-              }}
-              className="mt-5 rounded-lg bg-walco-navy-900 px-5 py-2.5 text-xs font-bold text-white hover:bg-walco-navy-800"
-            >
-              Ir para Visão Geral
-            </button>
-          </div>
-        </PortalLayout>
+        <>
+          <PortalLayout
+            currentHash={hash}
+            pageTitle="Módulo Indisponível"
+            pageSubtitle="Verifique com o administrador da Walco as permissões da sua conta."
+          >
+            <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+              <ShieldAlert className="mx-auto h-10 w-10 text-amber-500" />
+              <h2 className="mt-3 text-lg font-bold text-walco-navy-900">
+                Você não possui acesso a este módulo
+              </h2>
+              <p className="mt-1 text-sm text-walco-graphite-600">
+                Retorne ao painel principal para visualizar os recursos liberados para seu perfil.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.hash = '#/painel';
+                }}
+                className="mt-5 rounded-lg bg-walco-navy-900 px-5 py-2.5 text-xs font-bold text-white hover:bg-walco-navy-800"
+              >
+                Ir para Visão Geral
+              </button>
+            </div>
+          </PortalLayout>
+          {idleWarningBanner}
+        </>
       );
     }
 
     return (
-      <PortalLayout
-        currentHash={hash}
-        pageTitle={modDef.title}
-        pageSubtitle={modDef.description}
-        fullWidth={modDef.slug === 'propostas' || modDef.slug === 'catalogo'}
-      >
-        {ModuleComponent ? <ModuleComponent /> : modDef.render?.()}
-      </PortalLayout>
+      <>
+        <PortalLayout
+          currentHash={hash}
+          pageTitle={modDef.title}
+          pageSubtitle={modDef.description}
+          fullWidth={modDef.slug === 'propostas' || modDef.slug === 'catalogo'}
+        >
+          {ModuleComponent ? <ModuleComponent /> : modDef.render?.()}
+        </PortalLayout>
+        {idleWarningBanner}
+      </>
     );
   }
 
   return (
-    <PortalLayout
-      currentHash="#/painel"
-      pageTitle="Visão Geral do Portal"
-      pageSubtitle="Walco Serviços de Energia Elétrica — Ambiente Interno"
-    >
-      <DashboardPage />
-    </PortalLayout>
+    <>
+      <PortalLayout
+        currentHash="#/painel"
+        pageTitle="Visão Geral do Portal"
+        pageSubtitle="Walco Serviços de Energia Elétrica — Ambiente Interno"
+      >
+        <DashboardPage />
+      </PortalLayout>
+      {idleWarningBanner}
+    </>
   );
 }
 

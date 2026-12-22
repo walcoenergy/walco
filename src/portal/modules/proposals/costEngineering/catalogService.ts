@@ -24,16 +24,35 @@ export async function listCatalogItems(options?: {
     return { data: [], error: error.message };
   }
 
-  const normalized: CatalogItem[] = (data ?? []).map((row) => ({
-    ...(row as CatalogItem),
-    price_brl: Number((row as { price_brl: number | string }).price_brl) || 0,
-    spec:
-      row.spec && typeof row.spec === 'object' ? (row.spec as Record<string, unknown>) : {},
-    supplier: String(row.supplier ?? ''),
-    price_reviewed_at: row.price_reviewed_at ?? null,
-    is_active: Boolean(row.is_active),
-    sort_order: Number(row.sort_order) || 100,
-  }));
+  const normalized: CatalogItem[] = (data ?? []).map((row) => {
+    const raw = row as Record<string, unknown>;
+    const suggestedRaw = raw.ai_suggested_price_brl;
+    const suggestedNum =
+      suggestedRaw === null || suggestedRaw === undefined || suggestedRaw === ''
+        ? null
+        : Number(suggestedRaw);
+    return {
+      ...(row as CatalogItem),
+      price_brl: Number(raw.price_brl) || 0,
+      spec:
+        raw.spec && typeof raw.spec === 'object' ? (raw.spec as Record<string, unknown>) : {},
+      supplier: String(raw.supplier ?? ''),
+      price_reviewed_at: (raw.price_reviewed_at as string | null) ?? null,
+      ai_suggested_price_brl:
+        suggestedNum !== null && Number.isFinite(suggestedNum) && suggestedNum > 0
+          ? suggestedNum
+          : null,
+      ai_suggested_source: (raw.ai_suggested_source as string | null) ?? null,
+      ai_suggested_url: (raw.ai_suggested_url as string | null) ?? null,
+      ai_suggested_brand: (raw.ai_suggested_brand as string | null) ?? null,
+      ai_suggested_at: (raw.ai_suggested_at as string | null) ?? null,
+      ai_confidence: (raw.ai_confidence as string | null) ?? null,
+      ai_notes: (raw.ai_notes as string | null) ?? null,
+      last_ai_updated_at: (raw.last_ai_updated_at as string | null) ?? null,
+      is_active: Boolean(raw.is_active),
+      sort_order: Number(raw.sort_order) || 100,
+    };
+  });
 
   return { data: normalized, error: null };
 }

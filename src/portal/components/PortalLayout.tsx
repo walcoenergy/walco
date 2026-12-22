@@ -20,6 +20,7 @@ import { COMPANY_CONFIG } from '../../config/company';
 import { useAuth } from '../context/AuthContext';
 import { PORTAL_MODULES } from '../modules/registry';
 import { ROLE_BADGE_CLASSES, ROLE_LABELS, type PortalModuleDefinition } from '../types/auth';
+import { CatalogSyncLoginBanner } from './CatalogSyncLoginBanner';
 
 const MODULE_ICONS: Record<PortalModuleDefinition['icon'], typeof LayoutDashboard> = {
   'layout-dashboard': LayoutDashboard,
@@ -264,6 +265,7 @@ export function PortalLayout({
               : 'mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8'
           }
         >
+          <CatalogSyncLoginBanner />
           {children}
         </main>
       </div>

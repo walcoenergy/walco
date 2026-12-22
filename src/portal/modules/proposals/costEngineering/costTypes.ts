@@ -45,6 +45,14 @@ export interface CatalogItem {
   price_brl: number;
   supplier: string;
   price_reviewed_at: string | null;
+  ai_suggested_price_brl?: number | null;
+  ai_suggested_source?: string | null;
+  ai_suggested_url?: string | null;
+  ai_suggested_brand?: string | null;
+  ai_suggested_at?: string | null;
+  ai_confidence?: string | null;
+  ai_notes?: string | null;
+  last_ai_updated_at?: string | null;
   is_active: boolean;
   sort_order: number;
   updated_by?: string | null;
