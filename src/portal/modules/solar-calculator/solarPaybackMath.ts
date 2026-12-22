@@ -126,6 +126,12 @@ function computeIrrPercent(investmentBrl: number, cashFlows: number[]): number |
   return Number.isFinite(irr) ? irr : null;
 }
 
+function clampFinite(value: unknown, fallback: number, min: number, max: number): number {
+  const num = Number(value);
+  const safe = Number.isFinite(num) ? num : fallback;
+  return Math.max(min, Math.min(max, safe));
+}
+
 /**
  * Calcula a estimativa financeira em 25 anos (Payback Simples, Descontado, ROI, TIR e VPL)
  * aplicando reajuste anual de tarifa, degradação dos módulos, O&M opcional e Fio B (Lei 14.300).
@@ -133,39 +139,51 @@ function computeIrrPercent(investmentBrl: number, cashFlows: number[]): number |
 export function calculateSolarPayback(input: PaybackCalculationInput): PaybackCalculationResult {
   const dynamicStartYear = Math.max(2025, new Date().getFullYear());
   const rawCfg = input.config ?? {};
+  const rawStartYear = Number(rawCfg.startYear);
 
   const config: Required<PaybackConfig> = {
-    horizonYears: Math.max(
-      1,
-      Math.min(30, Math.round(rawCfg.horizonYears ?? DEFAULT_PAYBACK_CONFIG.horizonYears))
+    horizonYears: Math.round(
+      clampFinite(rawCfg.horizonYears, DEFAULT_PAYBACK_CONFIG.horizonYears, 1, 30)
     ),
-    startYear: Math.max(2025, Math.round(rawCfg.startYear ?? dynamicStartYear)),
-    tariffEscalationPercent: Math.max(
-      0,
-      Math.min(30, Number(rawCfg.tariffEscalationPercent ?? DEFAULT_PAYBACK_CONFIG.tariffEscalationPercent))
+    startYear: Math.max(
+      2025,
+      Math.round(Number.isFinite(rawStartYear) ? rawStartYear : dynamicStartYear)
     ),
-    panelDegradationPercent: Math.max(
+    tariffEscalationPercent: clampFinite(
+      rawCfg.tariffEscalationPercent,
+      DEFAULT_PAYBACK_CONFIG.tariffEscalationPercent,
       0,
-      Math.min(5, Number(rawCfg.panelDegradationPercent ?? DEFAULT_PAYBACK_CONFIG.panelDegradationPercent))
+      30
     ),
-    simultaneousConsumptionPercent: Math.max(
+    panelDegradationPercent: clampFinite(
+      rawCfg.panelDegradationPercent,
+      DEFAULT_PAYBACK_CONFIG.panelDegradationPercent,
       0,
-      Math.min(
-        100,
-        Number(rawCfg.simultaneousConsumptionPercent ?? DEFAULT_PAYBACK_CONFIG.simultaneousConsumptionPercent)
-      )
+      5
     ),
-    fioBSharePercent: Math.max(
+    simultaneousConsumptionPercent: clampFinite(
+      rawCfg.simultaneousConsumptionPercent,
+      DEFAULT_PAYBACK_CONFIG.simultaneousConsumptionPercent,
       0,
-      Math.min(100, Number(rawCfg.fioBSharePercent ?? DEFAULT_PAYBACK_CONFIG.fioBSharePercent))
+      100
     ),
-    annualMaintenancePercent: Math.max(
+    fioBSharePercent: clampFinite(
+      rawCfg.fioBSharePercent,
+      DEFAULT_PAYBACK_CONFIG.fioBSharePercent,
       0,
-      Math.min(10, Number(rawCfg.annualMaintenancePercent ?? DEFAULT_PAYBACK_CONFIG.annualMaintenancePercent))
+      100
     ),
-    discountRatePercent: Math.max(
+    annualMaintenancePercent: clampFinite(
+      rawCfg.annualMaintenancePercent,
+      DEFAULT_PAYBACK_CONFIG.annualMaintenancePercent,
       0,
-      Math.min(40, Number(rawCfg.discountRatePercent ?? DEFAULT_PAYBACK_CONFIG.discountRatePercent))
+      10
+    ),
+    discountRatePercent: clampFinite(
+      rawCfg.discountRatePercent,
+      DEFAULT_PAYBACK_CONFIG.discountRatePercent,
+      0,
+      40
     ),
   };
 

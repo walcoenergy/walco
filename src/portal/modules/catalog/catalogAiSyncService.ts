@@ -349,6 +349,7 @@ export async function applyAiPriceSuggestion(
       ai_suggested_url: null,
       ai_suggested_brand: null,
       ai_suggested_at: null,
+      ai_notes: null,
       updated_by: userId,
     })
     .eq('id', item.id)
@@ -431,6 +432,7 @@ export async function dismissAiPriceSuggestion(
       ai_suggested_url: null,
       ai_suggested_brand: null,
       ai_suggested_at: null,
+      ai_notes: null,
       updated_by: userId,
     })
     .eq('id', itemId);

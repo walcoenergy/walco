@@ -71,7 +71,7 @@ export function Navbar() {
         <a
           href="#inicio"
           onClick={() => setMobileOpen(false)}
-          className="group flex items-center gap-3 focus:outline-none"
+          className="group flex items-center gap-3 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-walco-green-500"
           aria-label={`${COMPANY_CONFIG.commercialIdentity} — Início`}
         >
           <img

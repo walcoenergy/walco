@@ -315,6 +315,13 @@ function readInitialStagePhase(): StagePhaseFilter {
   return 'all';
 }
 
+function parseTiltDegrees(raw: string): number {
+  const trimmed = raw.trim();
+  if (trimmed === '') return 15;
+  const parsed = Number(trimmed.replace(',', '.'));
+  return Number.isFinite(parsed) ? parsed : 15;
+}
+
 function makeItemId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
@@ -611,7 +618,7 @@ export function CommercialProposalModule() {
       tariffBrl: Number(quickTariffBrl.replace(',', '.')) || 1.1,
       cityKey: quickCityKey,
       orientation: quickOrientation,
-      tiltDegrees: Number(quickTiltDegrees.replace(',', '.')) || 15,
+      tiltDegrees: parseTiltDegrees(quickTiltDegrees),
     });
   }, [
     quickDcKwp,
@@ -631,7 +638,7 @@ export function CommercialProposalModule() {
       subtractAvailabilityCost: autoSubtractAvailability,
       cityKey: autoCityKey,
       orientation: autoOrientation,
-      tiltDegrees: Number(autoTiltDegrees.replace(',', '.')) || 15,
+      tiltDegrees: parseTiltDegrees(autoTiltDegrees),
       prPercent: 79,
       tariffBrl: Number(autoTariffBrl.replace(',', '.')) || 1.1,
       pricing: pricingConfig,
@@ -1181,7 +1188,7 @@ export function CommercialProposalModule() {
       if (targetDc > 0 && prev.category === 'solar_bess') {
         const orientation = prev.solarAttachment?.orientation || autoOrientation;
         const tiltDegrees =
-          prev.solarAttachment?.tiltDegrees ?? (Number(autoTiltDegrees.replace(',', '.')) || 15);
+          prev.solarAttachment?.tiltDegrees ?? parseTiltDegrees(autoTiltDegrees);
         const prPercent = prev.solarAttachment?.prPercent ?? 79;
         const est = calculateSolarEstimate({
           dcPowerKwp: targetDc,
@@ -1293,7 +1300,7 @@ export function CommercialProposalModule() {
       : `Usina ${autoBudgetPreview.dcPowerKwp.toFixed(2).replace('.', ',')} kWp (${autoBudgetPreview.cityLabel})`;
 
     let simulationId = `local-${Date.now()}`;
-    const tiltVal = Number(autoTiltDegrees.replace(',', '.')) || 15;
+    const tiltVal = parseTiltDegrees(autoTiltDegrees);
     const tariffVal = Number(autoTariffBrl.replace(',', '.')) || 1.1;
 
     if (profile?.id && canEdit) {
@@ -1441,6 +1448,9 @@ export function CommercialProposalModule() {
     setSaving(false);
 
     if (error || !item) {
+      if (item) {
+        setDraft((prev) => ({ ...prev, id: item.id }));
+      }
       setToast({
         type: 'err',
         text: `Não foi possível salvar a proposta: ${error ?? 'erro desconhecido'}`,
@@ -1461,7 +1471,7 @@ export function CommercialProposalModule() {
     const ac = Number(quickAcKw.replace(',', '.'));
     const pr = Number(quickPrPercent.replace(',', '.')) || 79;
     const tariff = Number(quickTariffBrl.replace(',', '.')) || 1.1;
-    const tilt = Number(quickTiltDegrees.replace(',', '.')) || 15;
+    const tilt = parseTiltDegrees(quickTiltDegrees);
 
     if (!Number.isFinite(dc) || dc <= 0 || !Number.isFinite(ac) || ac <= 0) {
       setToast({

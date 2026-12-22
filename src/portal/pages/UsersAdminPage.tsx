@@ -175,7 +175,7 @@ export function UsersAdminPage() {
   );
 
   const manageableModules = useMemo(
-    () => modules.filter((m) => m.slug !== 'painel' && m.slug !== 'usuarios'),
+    () => modules.filter((m) => m.slug !== 'painel' && m.slug !== 'usuarios' && m.slug !== 'empresas'),
     [modules]
   );
 
@@ -310,7 +310,14 @@ export function UsersAdminPage() {
           return;
         }
 
-        await supabase.from('user_module_access').delete().eq('user_id', editingUser.id);
+        const { error: delErr } = await supabase
+          .from('user_module_access')
+          .delete()
+          .eq('user_id', editingUser.id);
+        if (delErr) {
+          setEditError(delErr.message);
+          return;
+        }
 
         const activeGrants = grantsPayload
           .filter((g) => g.canView)
@@ -468,6 +475,7 @@ export function UsersAdminPage() {
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="search"
+              aria-label="Buscar usuário por nome, e-mail ou telefone"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar por nome, e-mail ou telefone..."
@@ -506,7 +514,10 @@ export function UsersAdminPage() {
         </div>
 
         {loadError && (
-          <div className="m-5 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">
+          <div
+            role="alert"
+            className="m-5 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900"
+          >
             <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
             <span>{loadError}</span>
           </div>
@@ -673,7 +684,10 @@ export function UsersAdminPage() {
 
               <form onSubmit={handleCreateUser} className="mt-5 space-y-4">
                 {createError && (
-                  <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900">
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900"
+                  >
                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
                     <span>{createError}</span>
                   </div>
@@ -952,7 +966,10 @@ export function UsersAdminPage() {
 
               <form onSubmit={handleUpdateUser} className="mt-5 space-y-4">
                 {editError && (
-                  <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900">
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900"
+                  >
                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
                     <span>{editError}</span>
                   </div>

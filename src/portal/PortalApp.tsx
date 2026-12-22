@@ -1,17 +1,45 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { ArrowLeft, Clock, ExternalLink, Loader2, ShieldAlert } from 'lucide-react';
 import { COMPANY_CONFIG } from '../config/company';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { useIdleAutoLogout } from './hooks/useIdleAutoLogout';
 import { PortalLayout } from './components/PortalLayout';
 import { PORTAL_MODULES } from './modules/registry';
-import { SolarCalculatorModule } from './modules/solar-calculator/SolarCalculatorModule';
 import { DashboardPage } from './pages/DashboardPage';
-import { IssuerCompaniesAdminPage } from './pages/IssuerCompaniesAdminPage';
 import { LoginPage } from './pages/LoginPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
-import { UsersAdminPage } from './pages/UsersAdminPage';
+
+const SolarCalculatorModule = lazy(() =>
+  import('./modules/solar-calculator/SolarCalculatorModule').then((m) => ({
+    default: m.SolarCalculatorModule,
+  }))
+);
+const IssuerCompaniesAdminPage = lazy(() =>
+  import('./pages/IssuerCompaniesAdminPage').then((m) => ({
+    default: m.IssuerCompaniesAdminPage,
+  }))
+);
+const UsersAdminPage = lazy(() =>
+  import('./pages/UsersAdminPage').then((m) => ({
+    default: m.UsersAdminPage,
+  }))
+);
+
+function ModuleLoadingFallback() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex min-h-[320px] flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-10 text-walco-graphite-600 shadow-sm"
+    >
+      <Loader2 className="h-7 w-7 animate-spin text-walco-navy-900" />
+      <p className="mt-3 text-xs font-semibold tracking-wider text-walco-navy-900 uppercase">
+        Carregando módulo...
+      </p>
+    </div>
+  );
+}
 
 function normalizeHash(rawHash: string): string {
   const clean = rawHash.split('?')[0].trim();
@@ -59,7 +87,9 @@ function LocalCalculatorPreviewShell() {
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-        <SolarCalculatorModule previewMode />
+        <Suspense fallback={<ModuleLoadingFallback />}>
+          <SolarCalculatorModule previewMode />
+        </Suspense>
       </main>
     </div>
   );
@@ -119,6 +149,12 @@ function PortalRouter() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
+  useEffect(() => {
+    if (!loading && session && profile && !needsPasswordReset && hash === '#/login') {
+      window.location.hash = '#/painel';
+    }
+  }, [loading, session, profile, needsPasswordReset, hash]);
+
   if (loading) {
     return (
       <div className="walco-grid-bg flex min-h-screen flex-col items-center justify-center bg-walco-navy-950 text-white">
@@ -149,11 +185,42 @@ function PortalRouter() {
   }
 
   if (hash === '#/login') {
-    window.location.hash = '#/painel';
     return null;
   }
 
   if (hash.startsWith('#/usuarios')) {
+    if (profile.role !== 'admin') {
+      return (
+        <>
+          <PortalLayout
+            currentHash={hash}
+            pageTitle="Módulo Indisponível"
+            pageSubtitle="Verifique com o administrador da Walco as permissões da sua conta."
+          >
+            <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+              <ShieldAlert className="mx-auto h-10 w-10 text-amber-500" />
+              <h2 className="mt-3 text-lg font-bold text-walco-navy-900">
+                Você não possui acesso a este módulo
+              </h2>
+              <p className="mt-1 text-sm text-walco-graphite-600">
+                Retorne ao painel principal para visualizar os recursos liberados para seu perfil.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.hash = '#/painel';
+                }}
+                className="mt-5 rounded-lg bg-walco-navy-900 px-5 py-2.5 text-xs font-bold text-white hover:bg-walco-navy-800"
+              >
+                Ir para Visão Geral
+              </button>
+            </div>
+          </PortalLayout>
+          {idleWarningBanner}
+        </>
+      );
+    }
+
     return (
       <>
         <PortalLayout
@@ -161,7 +228,9 @@ function PortalRouter() {
           pageTitle="Usuários & Permissões"
           pageSubtitle="Gestão controlada de contas, papéis e acessos aos módulos."
         >
-          <UsersAdminPage />
+          <Suspense fallback={<ModuleLoadingFallback />}>
+            <UsersAdminPage />
+          </Suspense>
         </PortalLayout>
         {idleWarningBanner}
       </>
@@ -208,7 +277,9 @@ function PortalRouter() {
           pageTitle="Empresas Emissoras"
           pageSubtitle="Identidade visual e dados das empresas que emitem propostas e relatórios."
         >
-          <IssuerCompaniesAdminPage />
+          <Suspense fallback={<ModuleLoadingFallback />}>
+            <IssuerCompaniesAdminPage />
+          </Suspense>
         </PortalLayout>
         {idleWarningBanner}
       </>
@@ -276,7 +347,9 @@ function PortalRouter() {
           pageSubtitle={modDef.description}
           fullWidth={modDef.slug === 'propostas' || modDef.slug === 'catalogo'}
         >
-          {ModuleComponent ? <ModuleComponent /> : modDef.render?.()}
+          <Suspense fallback={<ModuleLoadingFallback />}>
+            {ModuleComponent ? <ModuleComponent /> : modDef.render?.()}
+          </Suspense>
         </PortalLayout>
         {idleWarningBanner}
       </>

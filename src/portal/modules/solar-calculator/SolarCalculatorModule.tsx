@@ -166,6 +166,13 @@ function parseDecimalInput(raw: string): number {
   return Number.isFinite(num) ? num : 0;
 }
 
+function parseTiltDegrees(raw: string): number {
+  const trimmed = raw.trim();
+  if (trimmed === '') return 15;
+  const parsed = Number(trimmed.replace(',', '.'));
+  return Number.isFinite(parsed) ? parsed : 15;
+}
+
 function formatComputedInput(value: number, maxDecimals = 2): string {
   return String(Number(value.toFixed(maxDecimals)));
 }
@@ -330,7 +337,7 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
       tariffBrl: parseDecimalInput(tariffRaw),
       cityKey,
       orientation,
-      tiltDegrees: parseDecimalInput(tiltDegreesRaw) || 15,
+      tiltDegrees: parseTiltDegrees(tiltDegreesRaw),
     }),
     [dcPowerRaw, acPowerRaw, effectiveHsp, prPercent, tariffRaw, cityKey, orientation, tiltDegreesRaw]
   );
@@ -430,7 +437,7 @@ export function SolarCalculatorModule({ previewMode = false }: SolarCalculatorMo
       cityKey: targetCityKey,
       customHsp: customHspOverride,
       orientation,
-      tiltDegrees: parseDecimalInput(tiltDegreesRaw) || 15,
+      tiltDegrees: parseTiltDegrees(tiltDegreesRaw),
       prPercent,
       tariffBrl: targetTariff > 0 ? targetTariff : 1.1,
       pricing: pricingConfig,

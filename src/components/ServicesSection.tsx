@@ -59,7 +59,7 @@ export function ServicesSection({ onSelectService }: ServicesSectionProps) {
                     <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-walco-surface text-walco-navy-900 ring-1 ring-slate-200/80 transition-colors group-hover:bg-walco-navy-900 group-hover:text-walco-green-400">
                       <Icon className="h-5 w-5" strokeWidth={1.9} />
                     </div>
-                    <span className="font-display text-xs font-bold tracking-widest text-slate-400">
+                    <span className="font-display text-xs font-bold tracking-widest text-slate-600">
                       {service.number}
                     </span>
                   </div>

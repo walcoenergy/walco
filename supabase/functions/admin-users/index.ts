@@ -8,20 +8,62 @@ interface ModuleGrantInput {
   canEdit: boolean;
 }
 
-const corsHeaders: Record<string, string> = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
+const DEFAULT_ALLOWED_ORIGINS =
+  'https://walco.com.br,https://www.walco.com.br,http://localhost:5173,http://127.0.0.1:4173,http://127.0.0.1:5173';
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-  });
+function getCorsHeaders(req: Request): Record<string, string> {
+  const allowedList = (Deno.env.get('ALLOWED_ORIGINS') ?? DEFAULT_ALLOWED_ORIGINS)
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  const requestOrigin = req.headers.get('Origin')?.trim() ?? '';
+  const allowOrigin =
+    requestOrigin && allowedList.includes(requestOrigin)
+      ? requestOrigin
+      : allowedList[0] ?? 'https://walco.com.br';
+
+  return {
+    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin',
+  };
+}
+
+const ALLOWED_REDIRECT_ORIGINS = new Set([
+  'https://walco.com.br',
+  'https://www.walco.com.br',
+]);
+
+function sanitizeRedirectTo(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (ALLOWED_REDIRECT_ORIGINS.has(parsed.origin)) {
+      return parsed.toString();
+    }
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return parsed.toString();
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 Deno.serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
+  const jsonResponse = (body: unknown, status = 200): Response =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+
   if (req.method === 'OPTIONS') {
     return new Response('ok', { status: 200, headers: corsHeaders });
   }
@@ -29,6 +71,8 @@ Deno.serve(async (req: Request) => {
   if (req.method !== 'POST') {
     return jsonResponse({ error: 'Método não permitido.' }, 405);
   }
+
+  try {
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
   const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
@@ -84,7 +128,7 @@ Deno.serve(async (req: Request) => {
     const role = (body.role ?? 'cliente') as UserRole;
     const credentialMode = body.credentialMode === 'password' ? 'password' : 'invite';
     const tempPassword = String(body.tempPassword ?? '');
-    const redirectTo = typeof body.redirectTo === 'string' ? body.redirectTo : undefined;
+    const redirectTo = sanitizeRedirectTo(body.redirectTo);
     const moduleGrants: ModuleGrantInput[] = Array.isArray(body.moduleGrants)
       ? body.moduleGrants
       : [];
@@ -153,7 +197,8 @@ Deno.serve(async (req: Request) => {
     );
 
     if (upsertErr) {
-      return jsonResponse({ error: upsertErr.message }, 500);
+      console.error('[admin-users] upsert profile error:', upsertErr);
+      return jsonResponse({ error: 'Erro interno ao salvar perfil do usuário.' }, 500);
     }
 
     const validGrants = moduleGrants
@@ -268,7 +313,7 @@ Deno.serve(async (req: Request) => {
   if (action === 'send_password_reset') {
     const email = String(body.email ?? '').trim().toLowerCase();
     const targetUserId = typeof body.userId === 'string' ? body.userId : null;
-    const redirectTo = typeof body.redirectTo === 'string' ? body.redirectTo : undefined;
+    const redirectTo = sanitizeRedirectTo(body.redirectTo);
 
     if (!email) {
       return jsonResponse({ error: 'E-mail inválido.' }, 400);
@@ -290,4 +335,8 @@ Deno.serve(async (req: Request) => {
   }
 
   return jsonResponse({ error: `Ação desconhecida: ${action}` }, 400);
+  } catch (err) {
+    console.error('[admin-users] unexpected error:', err);
+    return jsonResponse({ error: 'Erro interno ao processar solicitação.' }, 500);
+  }
 });

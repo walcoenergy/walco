@@ -163,7 +163,7 @@ export function Footer() {
           <p>
             © {year} {COMPANY_CONFIG.commercialIdentity}. Todos os direitos reservados.
           </p>
-          <p className="text-slate-500">Qualidade • Tecnologia • Segurança</p>
+          <p className="text-slate-400">Qualidade • Tecnologia • Segurança</p>
         </div>
       </div>
     </footer>

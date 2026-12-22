@@ -551,7 +551,13 @@ export async function duplicateCommercialProposal(
   record: SavedCommercialProposal
 ): Promise<{ item: SavedCommercialProposal | null; error: string | null }> {
   const baseDraft = mergeDraftPayload(record);
-  const { sheet: sourceSheet } = await loadProposalCostSheet(record.id);
+  const { sheet: sourceSheet, error: sheetErr } = await loadProposalCostSheet(record.id);
+  if (sheetErr) {
+    return {
+      item: null,
+      error: `Não foi possível carregar a planilha de custos para duplicar: ${sheetErr}`,
+    };
+  }
   const issueDate = todayIso();
   const { proposalNumber: nextNumber, error: allocErr } = await allocateProposalNumber(
     record.issuer_company_id ?? baseDraft.issuerCompanyId ?? null

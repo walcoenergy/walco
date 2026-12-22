@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   Building2,
   ExternalLink,
@@ -51,6 +51,17 @@ export function PortalLayout({
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
 
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSidebarOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [sidebarOpen]);
+
   const visibleModules = PORTAL_MODULES.filter((mod) => canAccessModule(mod.slug, 'view'));
 
   const handleNavigate = (hash: string) => {
@@ -67,7 +78,7 @@ export function PortalLayout({
         <button
           type="button"
           onClick={() => handleNavigate('#/painel')}
-          className="text-left focus:outline-none"
+          className="rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-walco-green-500"
         >
           <img
             src="/brand/walco-logo-dark.png"
@@ -192,7 +203,12 @@ export function PortalLayout({
 
       {/* Mobile Drawer */}
       {sidebarOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu de navegação"
+          className="fixed inset-0 z-50 flex lg:hidden"
+        >
           <div
             className="fixed inset-0 bg-walco-navy-950/75 backdrop-blur-sm"
             onClick={() => setSidebarOpen(false)}

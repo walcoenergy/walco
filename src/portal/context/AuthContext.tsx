@@ -152,6 +152,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           supabase.from('user_module_access').select('*').eq('user_id', userId),
         ]);
 
+        if (modulesRes.error || grantsRes.error) {
+          const errMsg = modulesRes.error?.message ?? grantsRes.error?.message ?? 'Erro desconhecido';
+          setAuthError(`Erro ao carregar permissões de acesso: ${errMsg}`);
+        }
+
         const permMap: Record<string, ModulePermission> = {};
         for (const row of (grantsRes.data ?? []) as UserModuleAccessRecord[]) {
           permMap[row.module_slug] = {
@@ -351,10 +356,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       if (profile.must_change_password) {
-        await supabase
+        const { error: flagErr } = await supabase
           .from('user_profiles')
           .update({ must_change_password: false })
           .eq('id', profile.id);
+        if (flagErr) {
+          return {
+            error: `Senha alterada, mas falhou ao atualizar perfil: ${flagErr.message}`,
+          };
+        }
       }
 
       setNeedsPasswordReset(false);

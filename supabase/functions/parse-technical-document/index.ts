@@ -10,17 +10,26 @@ const ALLOWED_MIME_TYPES = new Set([
 
 const MAX_BASE64_LENGTH = 11_000_000; // ~8 MB decoded
 
-const corsHeaders: Record<string, string> = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
+const DEFAULT_ALLOWED_ORIGINS =
+  'https://walco.com.br,https://www.walco.com.br,http://localhost:5173,http://127.0.0.1:4173,http://127.0.0.1:5173';
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-  });
+function getCorsHeaders(req: Request): Record<string, string> {
+  const allowedList = (Deno.env.get('ALLOWED_ORIGINS') ?? DEFAULT_ALLOWED_ORIGINS)
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  const requestOrigin = req.headers.get('Origin')?.trim() ?? '';
+  const allowOrigin =
+    requestOrigin && allowedList.includes(requestOrigin)
+      ? requestOrigin
+      : allowedList[0] ?? 'https://walco.com.br';
+
+  return {
+    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin',
+  };
 }
 
 function posNum(raw: unknown): number {
@@ -228,6 +237,13 @@ function selectBestModel(
 }
 
 Deno.serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
+  const jsonResponse = (body: unknown, status = 200): Response =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+
   if (req.method === 'OPTIONS') {
     return new Response('ok', { status: 200, headers: corsHeaders });
   }
@@ -363,8 +379,9 @@ Deno.serve(async (req: Request) => {
     }
 
     if (!rawJsonText) {
+      console.error('[parse-technical-document] AI extraction failed:', lastErrorMessage || 'resposta vazia');
       return jsonResponse(
-        { error: `Não foi possível interpretar o documento via IA (${lastErrorMessage || 'resposta vazia'}).` },
+        { error: 'Não foi possível interpretar o documento via IA no momento.' },
         502
       );
     }
@@ -462,7 +479,7 @@ Deno.serve(async (req: Request) => {
       },
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro interno ao processar documento.';
-    return jsonResponse({ error: message }, 500);
+    console.error('[parse-technical-document] unexpected error:', err);
+    return jsonResponse({ error: 'Erro interno ao processar documento.' }, 500);
   }
 });

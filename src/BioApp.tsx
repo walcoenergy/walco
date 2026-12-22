@@ -46,6 +46,7 @@ export function BioApp() {
       <main className="relative mx-auto flex max-w-md flex-col px-4 pt-8 pb-10 sm:px-5">
         {/* Brand Identity Header */}
         <header className="flex flex-col items-center text-center">
+          <h1 className="sr-only">Walco Engenharia Elétrica — Links Oficiais</h1>
           <div className="rounded-2xl border border-white/12 bg-white/[0.04] px-6 py-4 shadow-lg backdrop-blur-md">
             <img
               src="/brand/walco-logo-dark.png"

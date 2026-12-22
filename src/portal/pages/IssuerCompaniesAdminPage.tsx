@@ -21,6 +21,7 @@ import {
   uploadIssuerLogo,
 } from '../shared/issuerCompaniesService';
 import type { IssuerCompanyRecord } from '../modules/proposals/proposalTypes';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 
 interface IssuerFormState {
   id: string | null;
@@ -132,6 +133,13 @@ export function IssuerCompaniesAdminPage() {
     const timer = window.setTimeout(() => setToast(null), 15_000);
     return () => window.clearTimeout(timer);
   }, [toast]);
+
+  const modalRef = useFocusTrap<HTMLFormElement>({
+    active: modalOpen,
+    onEscape: () => {
+      if (!saving) setModalOpen(false);
+    },
+  });
 
   const openCreateModal = () => {
     setForm(emptyFormState());
@@ -401,7 +409,8 @@ export function IssuerCompaniesAdminPage() {
           <button
             type="button"
             onClick={() => setToast(null)}
-            className="text-slate-400 hover:text-walco-navy-900"
+            aria-label="Fechar notificação"
+            className="text-slate-600 hover:text-walco-navy-900"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -418,6 +427,27 @@ export function IssuerCompaniesAdminPage() {
         <div className="flex items-center justify-center rounded-2xl border border-slate-200 bg-white py-16 text-xs text-walco-graphite-600">
           <Loader2 className="mr-2 h-5 w-5 animate-spin text-walco-navy-900" />
           <span>Carregando empresas emissoras...</span>
+        </div>
+      ) : companies.length === 0 ? (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-walco-surface text-walco-navy-900">
+            <Building2 className="h-6 w-6" />
+          </div>
+          <h3 className="mt-4 text-base font-bold text-walco-navy-900">
+            Nenhuma empresa emissora cadastrada
+          </h3>
+          <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-600">
+            Cadastre a primeira empresa emissora para personalizar logos, CNPJ, contatos e prefixo
+            de numeração nas propostas e relatórios.
+          </p>
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-walco-green-500 px-4 py-2 text-xs font-bold text-walco-navy-950 shadow-sm hover:bg-walco-green-400"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Cadastrar Primeira Empresa</span>
+          </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -478,7 +508,7 @@ export function IssuerCompaniesAdminPage() {
                   {/* Prévia das logos em fundo claro e escuro */}
                   <div className="mt-4 grid grid-cols-2 gap-2.5">
                     <div className="flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-white p-3">
-                      <span className="mb-1.5 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                      <span className="mb-1.5 text-[10px] font-bold tracking-wider text-slate-600 uppercase">
                         Fundo Claro (Páginas Internas)
                       </span>
                       {lightLogo ? (
@@ -488,7 +518,7 @@ export function IssuerCompaniesAdminPage() {
                           className="h-10 max-w-full object-contain"
                         />
                       ) : (
-                        <span className="text-[11px] font-semibold text-slate-400">
+                        <span className="text-[11px] font-semibold text-slate-600">
                           Sem logo cadastrada
                         </span>
                       )}
@@ -590,17 +620,25 @@ export function IssuerCompaniesAdminPage() {
       {/* Modal Criar / Editar Empresa */}
       {modalOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="issuer-company-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-walco-navy-950/75 p-4 backdrop-blur-sm"
           onClick={() => !saving && setModalOpen(false)}
         >
           <form
+            ref={modalRef}
+            tabIndex={-1}
             onSubmit={(e) => void handleSubmit(e)}
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
+            className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl focus:outline-none"
           >
             <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4">
               <div>
-                <h3 className="text-base font-bold text-walco-navy-900 sm:text-lg">
+                <h3
+                  id="issuer-company-modal-title"
+                  className="text-base font-bold text-walco-navy-900 sm:text-lg"
+                >
                   {form.id ? `Editar Empresa — ${form.brand_name}` : 'Cadastrar Nova Empresa Emissora'}
                 </h3>
                 <p className="text-xs text-walco-graphite-600">
@@ -611,7 +649,8 @@ export function IssuerCompaniesAdminPage() {
               <button
                 type="button"
                 onClick={() => !saving && setModalOpen(false)}
-                className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-100"
+                aria-label="Fechar modal"
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -851,7 +890,7 @@ export function IssuerCompaniesAdminPage() {
                           className="h-10 max-w-full object-contain"
                         />
                       ) : (
-                        <span className="text-[11px] text-slate-400">Nenhuma logo enviada</span>
+                        <span className="text-[11px] text-slate-600">Nenhuma logo enviada</span>
                       )}
                     </div>
                     <label className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-walco-navy-900 hover:bg-walco-surface">
@@ -878,7 +917,7 @@ export function IssuerCompaniesAdminPage() {
                           className="h-10 max-w-full object-contain"
                         />
                       ) : (
-                        <span className="text-[11px] text-slate-400">Nenhuma logo enviada</span>
+                        <span className="text-[11px] text-slate-300">Nenhuma logo enviada</span>
                       )}
                     </div>
                     <label className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-white/20">

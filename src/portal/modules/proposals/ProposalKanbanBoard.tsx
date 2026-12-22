@@ -184,27 +184,29 @@ export function ProposalKanbanBoard({
 
   return (
     <div className="space-y-2">
-      {boardLayout === 'horizontal' && visibleStages.length > 4 && (
+      {boardLayout === 'horizontal' && visibleStages.length > 1 && (
         <div className="flex items-center justify-between gap-2 text-[11px] text-walco-graphite-600">
           <span>
             Exibindo <strong>{visibleStages.length}</strong> colunas — arraste os cartões ou
             navegue lateralmente.
           </span>
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
-              onClick={() => scrollBoardBy(-520)}
+              onClick={() => scrollBoardBy(-320)}
               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-walco-navy-900 shadow-2xs transition-colors hover:bg-walco-surface"
               title="Rolar quadro para a esquerda"
+              aria-label="Rolar quadro para a esquerda"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Anterior</span>
             </button>
             <button
               type="button"
-              onClick={() => scrollBoardBy(520)}
+              onClick={() => scrollBoardBy(320)}
               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-walco-navy-900 shadow-2xs transition-colors hover:bg-walco-surface"
               title="Rolar quadro para a direita"
+              aria-label="Rolar quadro para a direita"
             >
               <span className="hidden sm:inline">Próximo</span>
               <ChevronRight className="h-3.5 w-3.5" />

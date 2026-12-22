@@ -95,18 +95,27 @@ const GOIANIA_HTML_STORES: HtmlStoreConfig[] = [
   },
 ];
 
-const corsHeaders: Record<string, string> = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers':
-    'authorization, x-client-info, apikey, content-type, x-catalog-cron-secret',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
+const DEFAULT_ALLOWED_ORIGINS =
+  'https://walco.com.br,https://www.walco.com.br,http://localhost:5173,http://127.0.0.1:4173,http://127.0.0.1:5173';
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-  });
+function getCorsHeaders(req: Request): Record<string, string> {
+  const allowedList = (Deno.env.get('ALLOWED_ORIGINS') ?? DEFAULT_ALLOWED_ORIGINS)
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  const requestOrigin = req.headers.get('Origin')?.trim() ?? '';
+  const allowOrigin =
+    requestOrigin && allowedList.includes(requestOrigin)
+      ? requestOrigin
+      : allowedList[0] ?? 'https://walco.com.br';
+
+  return {
+    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Headers':
+      'authorization, x-client-info, apikey, content-type, x-catalog-cron-secret',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin',
+  };
 }
 
 function isAiCategory(raw: string): raw is AiCategory {
@@ -1379,6 +1388,13 @@ async function processCategory(params: {
 }
 
 Deno.serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
+  const jsonResponse = (body: unknown, status = 200): Response =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+
   if (req.method === 'OPTIONS') {
     return new Response('ok', { status: 200, headers: corsHeaders });
   }
@@ -1386,6 +1402,8 @@ Deno.serve(async (req: Request) => {
   if (req.method !== 'POST') {
     return jsonResponse({ error: 'Método não permitido.' }, 405);
   }
+
+  try {
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
   const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
@@ -1636,4 +1654,8 @@ Deno.serve(async (req: Request) => {
     nextRunAt,
     categories: results,
   });
+  } catch (err) {
+    console.error('[refresh-catalog-prices] unexpected error:', err);
+    return jsonResponse({ error: 'Erro interno ao atualizar preços do catálogo.' }, 500);
+  }
 });

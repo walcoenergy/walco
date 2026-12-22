@@ -74,7 +74,10 @@ export function LoginPage() {
       <div className="mx-auto w-full max-w-md">
         {/* Brand header */}
         <div className="mb-7 flex flex-col items-center text-center">
-          <a href="/" className="inline-flex justify-center focus:outline-none">
+          <a
+            href="/"
+            className="inline-flex justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-walco-green-500"
+          >
             <img
               src="/brand/walco-logo-dark.png"
               alt={COMPANY_CONFIG.commercialIdentity}
@@ -157,7 +160,10 @@ export function LoginPage() {
                 )}
 
                 {activeError && (
-                  <div className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs font-medium text-rose-900">
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs font-medium text-rose-900"
+                  >
                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
                     <span>{activeError}</span>
                   </div>

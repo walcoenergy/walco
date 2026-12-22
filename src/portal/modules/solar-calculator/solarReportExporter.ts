@@ -986,7 +986,7 @@ export function exportInteractiveSolarHtml(params: SolarReportExportParams): voi
       </div>
       <div class="actions">
         <button class="btn btn-outline" onclick="window.print()">Imprimir / Salvar PDF</button>
-        ${brand.whatsappDigits ? `<a class="btn btn-primary" href="https://wa.me/${escapeHtml(brand.whatsappDigits.replace(/\D/g, ''))}" target="_blank" rel="noopener">Falar no WhatsApp</a>` : ''}
+        ${brand.whatsappDigits ? `<a class="btn btn-primary" href="https://wa.me/${escapeHtml(brand.whatsappDigits.replace(/\D/g, ''))}" target="_blank" rel="noopener noreferrer">Falar no WhatsApp</a>` : ''}
       </div>
     </div>
   </header>

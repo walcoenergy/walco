@@ -247,7 +247,7 @@ export function ProposalCardModal({
                   <a
                     href={waHref}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-emerald-500"
                   >
                     <Phone className="h-3 w-3" />

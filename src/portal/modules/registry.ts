@@ -1,7 +1,19 @@
+import { lazy } from 'react';
 import type { PortalModuleDefinition } from '../types/auth';
-import { CatalogPricingModule } from './catalog/CatalogPricingModule';
-import { CommercialProposalModule } from './proposals/CommercialProposalModule';
-import { SolarCalculatorModule } from './solar-calculator/SolarCalculatorModule';
+
+const CatalogPricingModule = lazy(() =>
+  import('./catalog/CatalogPricingModule').then((m) => ({ default: m.CatalogPricingModule }))
+);
+const CommercialProposalModule = lazy(() =>
+  import('./proposals/CommercialProposalModule').then((m) => ({
+    default: m.CommercialProposalModule,
+  }))
+);
+const SolarCalculatorModule = lazy(() =>
+  import('./solar-calculator/SolarCalculatorModule').then((m) => ({
+    default: m.SolarCalculatorModule,
+  }))
+);
 
 /**
  * Registro central de módulos do Portal Walco (/app/).
